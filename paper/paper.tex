@@ -1,0 +1,67 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{iftex}
+\ifXeTeX\else
+  \PackageError{et-aci}{XeLaTeX is required}{Run xelatex; fontspec requires XeLaTeX.}
+\fi
+\usepackage{fontspec}
+\setmainfont{Times New Roman}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb,amsthm,amsfonts}
+\usepackage[a4paper, margin=0.92in]{geometry}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage{setspace}
+\setstretch{1.08}
+\usepackage{enumitem}
+\usepackage{array}
+\usepackage{xurl}
+\usepackage[hidelinks,unicode=true]{hyperref}
+\usepackage{xr-hyper}
+\externaldocument[S-]{supplementary}
+\urlstyle{same}
+\setlength{\emergencystretch}{2em}
+\usepackage{caption}
+\usepackage{placeins}
+\captionsetup{font=small,labelfont=normalfont,textfont=normalfont,labelsep=space,justification=justified,singlelinecheck=true,skip=6pt}
+\usepackage{fancyhdr}
+\setlength{\headheight}{14pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\nouppercase{\leftmark}}
+\fancyhead[R]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[C]{\small\thepage}\renewcommand{\headrulewidth}{0pt}}
+\renewcommand{\sectionmark}[1]{\markboth{\thesection\quad #1}{}}
+\setlength{\emergencystretch}{3em}
+
+\newtheorem{proposition}{Proposition}
+\newtheorem{lemma}{Lemma}
+\newtheorem{theorem}{Theorem}
+\theoremstyle{remark}
+\newtheorem{remark}{Remark}
+
+\title{\textbf{Shift versus Withholding Anomalies in Real-Time Epidemic Surveillance: Early-Trigger Adaptive Conformal Inference with Monotone Partial Counts}}
+\author{Anonymous Author(s)}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+\normalfont\mdseries
+
+\input{sections/abstract}
+\input{sections/introduction}
+\input{sections/related_work}
+\input{sections/methods}
+\input{sections/theory}
+\input{sections/experiments}
+\input{sections/discussion}
+\input{sections/conclusions}
+\input{sections/declarations}
+
+\FloatBarrier
+\clearpage
+\bibliographystyle{unsrtnat}
+\bibliography{references}
+
+\end{document}

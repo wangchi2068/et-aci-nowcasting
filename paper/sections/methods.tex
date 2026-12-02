@@ -1,0 +1,65 @@
+\section{Methods}\label{sec:methods}
+
+\subsection{Surveillance Triangle and Monotone Partial-Count Structure}\label{sec:meth-setup}
+
+Index daily reference dates by $t \in \{1, \dots, T\}$ over a maximum modeled reporting lag $D \ge 1$ ($D = 21$ days throughout). Let $Y_{t,d} \ge 0$ be the incremental case or hospitalization count attributed to reference date $t$ at integer reporting lag $d \in \{0, \dots, D\}$, and let $Y_{\mathrm{ov},t} \ge 0$ collect any residual reports arriving beyond lag $D$. On calendar date $c = t + d$, the analyst observes the cumulative partial count $y_{t,d} = \sum_{k=0}^{d} Y_{t,k}$, while the finalized target $N_t = \sum_{k=0}^{D} Y_{t,k} + Y_{\mathrm{ov},t}$ is finalized after maturity lag $D$ (assuming non-negative increments; net downward revisions are handled by preprocessing via cumulative running maxima, discussed in Section~\ref{sec:disc}). By non-negativity, partial counts satisfy the deterministic monotone lower-bound chain:
+\begin{equation}
+  0 \le y_{t,0} \le y_{t,1} \le \dots \le y_{t,D} \le N_t.
+  \label{eq:monotone-chain}
+\end{equation}
+For public-health monitoring of 7-day rolling totals $S_c = \sum_{u=0}^{6} N_{c-u}$ (matching the German RKI 7-day hospitalization indicator), the cumulative partial sum observed on calendar offset $c + k$ ($k \in \{0,\dots,D\}$) is
+\begin{equation}
+  s_{c,k} = \sum_{u=0}^{6} y_{c-u,\, \min(u+k,\, D)} \le S_c,
+  \label{eq:monotone-7d}
+\end{equation}
+which preserves exact monotonicity $s_{c,0} \le s_{c,1} \le \dots \le s_{c,D} \le S_c$ while combining immature days $u=0,\dots,6$ with up to $6$ days of already-accumulated backfill. Because notation $(y_{t,d}, N_t)$ and $(s_{c,k}, S_c)$ obey identical monotonicity with horizon $D$, we present the algorithm in $(s_{c,k}, S_c)$ notation and keep single-day notation interchangeably where appropriate.
+
+\subsection{Base Point Nowcasters and Causal Pre-Calibration}\label{sec:meth-base}
+
+At each calendar day $c$, a causal point nowcaster outputs $\hat{S}_c \ge s_{c,0}$ using strictly historical data available up to day $c$. To test model-agnosticity across empirical, statistical, and neural engines, we pair conformal wrappers with three distinct base nowcasters:
+\begin{enumerate}[leftmargin=1.4em]
+  \item \textbf{Weekday-stratified empirical chain-ladder (\texttt{CL-7d}):} Eliminating weekend under-reporting artifacts (e.g., German RKI Sunday lag-0 counts have median zero), for each weekday $m \in \{0,\dots,6\}$ and lag $u \in \{0,\dots,21\}$ we compute causal completeness $\hat{F}_{u,m}$ from the trailing $90$ mature reference days $[c-111, c-22]$ matching weekday $m$ with Laplace smoothing $(+0.5 / +1.0)$, and project $\hat{S}_c = \sum_{u=0}^{6} \max((y_{c-u,u}+0.5)/\hat{F}_{u,\mathrm{dow}(c-u)}-0.5,\, y_{c-u,u})$.
+  \item \textbf{Exponentially weighted chain-ladder ($B_1$-\texttt{CL-7d}):} Following Mack~\cite{mack1993distribution} and the chain-ladder design of \texttt{baselinenowcast}~\cite{johnson2026baseline}, trailing 35-day lag-to-lag development factors $\hat{f}_d$ are weighted exponentially ($\tau = 14$\,d half-life, prior shrinkage $c_{\mathrm{prior}}=2.0$) and combined with a 90-day causal weekday multiplier profile.
+  \item \textbf{Amortized neural posterior ($B_5$-NPE):} Using a frozen joint conditional normalizing flow trained on synthetic reporting nuisances outside RKI data, we evaluate 200 posterior draws across $1{,}230$ sliding 84-day National DE triangles ($c \in [83, 1312]$) and use the posterior median $\hat{S}_c^{B_5}$ as the point nowcast (and also benchmark raw $90\%$ flow quantiles).
+\end{enumerate}
+
+Given nominal miscoverage $\alpha = 0.10$, we parameterize a one-sided $(1-\alpha)$ upper prediction bound via a continuous log-margin $q_c^U \in [q_{\min}, q_{\max}] = [-0.25, 3.00]$:
+\begin{equation}
+  U_c = \exp\!\big(\log(1 + \hat{S}_c) + q_c^U\big) - 1,
+  \label{eq:upper-bound}
+\end{equation}
+initialized at the pre-evaluation $(1-\alpha)$ empirical log-residual quantile $q_0^U = \max(Q_{1-\alpha}\{\log(1+S_t)-\log(1+\hat{S}_t)\},\, 0.03)$. Performance is evaluated jointly via empirical upper-bound coverage $\mathbb{P}(S_c \le U_c)$, mean upper log half-width $\bar{q}_U$, and the proper $(1-\alpha)$ Pinball loss $\rho_{1-\alpha}(z_c, u_c) = (1-\alpha)\max(z_c - u_c, 0) + \alpha\max(u_c - z_c, 0)$ with $z_c = \log(1+S_c)$ and $u_c = \log(1+U_c)$~\cite{bracher2021evaluating}. For sensitivity, we also evaluate two-sided bands $[L_c, U_c]$ ($\alpha_U = \alpha_L = 0.05$, $L_c = \max(s_{c,0}, \exp(\log(1+\hat{S}_c) - q_c^L) - 1)$ with floor $q_c^L \ge 0.02$) scored by log Interval Score.
+
+\subsection{Wait-\texorpdfstring{$D$}{D} Delayed-ACI, ET-ACI, and Causal Multi-Expert \texttt{ET-DtACI}}\label{sec:meth-etaci}
+
+Under standard Wait-$D$ \texttt{Delayed-ACI}~\cite{halabi2026adaptive}, calendar day $c$ updates only on the single matured target $t = c - D$:
+\begin{equation}
+  q_{c+1}^{\mathrm{Delay}} = \Pi_{[q_{\min}, q_{\max}]}\!\left(q_c^{\mathrm{Delay}} + \eta\big(\mathrm{err}_{c-D}^{\mathrm{Delay}} - \alpha\big)\right), \qquad \mathrm{err}_t = \mathbf{1}\{S_t > U_t\}.
+  \label{eq:delayed-aci}
+\end{equation}
+Under \textbf{\texttt{ET-ACI}}, each issued bound $U_t$ is monitored across every subsequent calendar day $c \in [t, t+D]$ via the certification stopping time
+\begin{equation}
+  \tau_t^U = \min\!\big(\{k \in \{0, \dots, D\} : s_{t,k} > U_t\} \cup \{D\}\big).
+  \label{eq:stopping-time}
+\end{equation}
+Whenever $s_{t,k} > U_t$ at offset $k < D$, monotonicity~\eqref{eq:monotone-7d} guarantees $S_t \ge s_{t,k} > U_t$, so $\mathrm{err}_t = 1$ holds deterministically on day $c = t + k$. On calendar day $c$, \texttt{ET-ACI} collects all pending indices $t \in [c-D, c]$ that have not previously triggered and satisfy either $s_{t, c-t} > U_t$ or $c - t = D$, settling each $t$ \emph{at most once} in total:
+\begin{equation}
+  q_{c+1}^{\mathrm{ET}} = \Pi_{[q_{\min}, q_{\max}]}\!\left(q_c^{\mathrm{ET}} + \eta \sum_{t :\, t + \tau_t^U = c}\big(\tilde{e}_t - \alpha\big)\right), \qquad \tilde{e}_t = \begin{cases} 1, & \tau_t^U < D, \\ \mathbf{1}\{S_t > U_t\}, & \tau_t^U = D. \end{cases}
+  \label{eq:et-aci}
+\end{equation}
+
+To eliminate step-size tuning, \textbf{\texttt{ET-DtACI}} adapts the exponential-weights expert mixture of~\cite{gibbs2024conformal} across a fixed step-size bank $\mathcal{E} = \{0.01, 0.03, 0.07, 0.15, 0.30, 0.60\}$ ($K=6$). Each expert $k \in \{1,\dots,K\}$ runs its own \texttt{ET-ACI} trajectory $q_{c,k}^{\mathrm{ET}}$ in parallel. The deployed margin on day $c$ is the convex mixture $q_c^{\mathrm{mix}} = \sum_{k=1}^{K} p_{c,k}\, q_{c,k}^{\mathrm{ET}}$. To prevent any future information leakage (noting that while $\mathbf{1}\{S_t > U_{t,k}\}$ is known at $t + \tau_{t,k}^U$, the exact magnitude $S_t$ entering Pinball loss is only finalized at $t + D$), expert weights $p_{c,k}$ are updated strictly causally on matured day $t_m = c - D$ via sleeping-expert exponential hedging:
+\begin{equation}
+  \tilde{p}_{c+1,k} \propto p_{c,k} \exp\!\big(-\lambda_w \,\mathrm{clip}(\ell_{t_m, k}, 0, 2)\big), \qquad p_{c+1,k} = (1 - \sigma_{\mathrm{mix}})\,\tilde{p}_{c+1,k} + \frac{\sigma_{\mathrm{mix}}}{K},
+  \label{eq:dtaci-weights}
+\end{equation}
+with $\lambda_w = 2.0$, $\sigma_{\mathrm{mix}} = 0.02$, and $\ell_{t_m, k} = \rho_{1-\alpha}(\log(1+S_{t_m}), \log(1+U_{t_m, k}))$. For fair comparison, \texttt{Delayed-DtACI} uses identical $\mathcal{E}$, $\lambda_w$, and $\sigma_{\mathrm{mix}}$ with Wait-$D$ experts $q_{c,k}^{\mathrm{Delay}}$.
+
+\subsection{Causal Renewal-Ratio \texorpdfstring{$\Lambda_t$}{Lambda t} Propagation}\label{sec:meth-lambda}
+
+Following~\cite{cori2013new,gostic2020practical}, define the 7-day empirical renewal growth ratio as
+\begin{equation}
+  \Lambda_c = \frac{S_c}{\Omega_c}, \qquad \Omega_c = \sum_{u=0}^{6}\sum_{g=1}^{14} w_g\, N_{c-u-g},
+  \label{eq:lambda-def}
+\end{equation}
+where $\{w_g\}_{g=1}^{14}$ is the discretized Gamma generation-interval kernel ($\text{mean } 4.8$\,d, $\text{SD } 2.3$\,d). On calendar day $c$, the denominator $\Omega_c$ depends on lagged counts $N_s$ for $s \in [c-20, c-1]$, which are at lag $h = c - s \in [1, 20]$ ($100\%$ observed once $h \ge 21$). Replacing missing tail fractions by causal point estimates $\hat{N}_{s \mid c} = \max((y_{s, h}+0.5)/\hat{F}_{h, \mathrm{dow}(s)} - 0.5, y_{s,h})$ yields a causal denominator point nowcast $\hat{\Omega}_c$, and we propagate numerator upper bounds $U_c^S$ directly via $U_c^\Lambda = U_c^S / \max(\hat{\Omega}_c, 1)$.

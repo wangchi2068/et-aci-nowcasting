@@ -1,0 +1,20 @@
+\begin{table}[!tbp]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\caption{Comparison with the closest conformal prediction and epidemic nowcasting literature.}
+\label{tab:s1_related}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llllll@{}}
+\toprule
+Work & Feedback structure & Online / non-exch. & Uses $y_{t,d} \uparrow N_t$? & $\Lambda_t$ prop. & Dichotomy / stability \\
+\midrule
+Cand\`es, Lei, Ren (2023) & Static right censoring & No (exchangeable) & No & No & No \\
+Liu, de Paula, Tamer (2025) & Static interval censoring & No (exchangeable) & No & No & No \\
+Bao et al.\ (2024, CAP) & Selective delayed labels & Yes (FCR) & No & No & No \\
+Wang \& Simeone (2026) & Random lag / capacity drop & Yes (OCRC/IPW) & No & No & Capacity scaling \\
+Halabi \& Brandt (2026) & Fixed lag $\tau$ reveal & Yes (ACI) & No (blind $D$\,d) & No & $r=\tau/L$ linear \\
+Silva (2026) & Batch ML + offline CQR & Rolling offline & No & No & Empirical only \\
+\textbf{ET-ACI (this work)} & \textbf{Daily monotone lower bound} & \textbf{Yes (ACI / DtACI)} & \textbf{Yes ($\tau_t^U \ll D$)} & \textbf{Yes} & \textbf{Shift/Withhold + Nonlinear} \\
+\bottomrule
+\end{tabular}}
+\end{table}

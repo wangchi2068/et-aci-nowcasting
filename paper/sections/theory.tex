@@ -1,0 +1,59 @@
+\section{Theoretical Analysis: The Shift--Withholding Dichotomy and Stability}\label{sec:theory}
+
+Full proofs of all statements appear in Appendix~\ref{S-app:proofs}. We summarize the baseline long-run guarantee and the four main structural results separating \texttt{ET-ACI} from Wait-$D$ delayed conformal controllers~\cite{halabi2026adaptive}.
+
+\subsection{Baseline Long-Run Coverage and Certification Identity}\label{sec:th-id}
+
+\begin{proposition}[Distribution-free long-run coverage]\label{prop:longrun}
+Under the ET-ACI recursion~\eqref{eq:et-aci} without upper saturation (or with $q_{\max}$ larger than the maximal log residual over $\{1,\dots,T\}$), every reference date $t \le T-D$ enters the recursion exactly once and at most $D$ open dates remain unsettled at $T$. Telescoping updates over $c \in [1, T]$ gives
+\[
+  \left|\frac{1}{T}\sum_{t=1}^{T}\mathrm{err}_t^{\mathrm{ET}} - \alpha\right| \le \frac{q_{\max} - q_{\min}}{\eta T} + \frac{D}{T}.
+\]
+\end{proposition}
+
+\noindent Proposition~\ref{prop:longrun} matches the $O(1/(\eta T) + D/T)$ adversarial long-run rate of Wait-$D$ \texttt{Delayed-ACI}~\cite{halabi2026adaptive}. The asymptotic rate is therefore \emph{not} where the two methods differ; the distinction lies in certification latency during finite shocks and feedback-loop stability.
+
+\begin{lemma}[Certification identity and overshoot selection]\label{lem:cert}
+Fix calendar day $t$ with finalized count $S_t$, issued upper bound $U_t$, and overshoot ratio $s_t = (S_t + 1)/(U_t + 1) > 1$. Let $F_{t,k} = (s_{t,k}+1)/(S_t+1)$ denote the cumulative partial-count ratio at offset $k \in \{0,\dots,D\}$ (approximating $s_{t,k}/S_t$ at moderate counts). Then the stopping time~\eqref{eq:stopping-time} is the deterministic transform
+\[
+  \tau_t^U = \min\!\left(\left\{k \in \{0,\dots,D\} : F_{t,k} > \frac{1}{s_t}\right\} \cup \{D\}\right).
+\]
+Consequently, $\tau_t^U$ is non-increasing in $s_t$: large overshoots ($s_t \ge 1.5$--$3.0$) certify within $0$--$3$ days on RKI 7-day rolling profiles, whereas marginal boundary misses ($s_t \approx 1.02$) require $F_{t,k} > 0.98$ and take $13$--$15$ days (Figure~\ref{fig:dichotomy}d).
+\end{lemma}
+
+\subsection{Shift vs.\ Withholding Dichotomy: Theorems \ref{thm:dominance} and \ref{prop:withholding}}\label{sec:th-dich}
+
+Surveillance anomalies fall into two structural regimes. \emph{Shift anomalies} alter delay profiles, completeness, or incidence growth while leaving partial increments positive early ($s_{t,k} > 0$ for small $k$), so large overshoots produce early triggers $\tau_t^U \ll D$. \emph{Withholding anomalies} suppress reporting across calendar dates $[h, h+L)$ (retention $r \approx 0$) until a batch release on day $h + L$.
+
+\begin{theorem}[Blind-window pathwise dominance under shift]\label{thm:dominance}
+Suppose a shift anomaly begins at calendar day $t^*$ while the base point predictor $\hat{S}_c$ is held frozen over $[t^*, t^* + D - 1]$. Assume both \texttt{Delayed-ACI} and \texttt{ET-ACI} start identically from $q_{t^*}^{\mathrm{ET}} = q_{t^*}^{\mathrm{Delay}} = q_0$ at shock onset with pre-shock history stationary/unperturbed (so any pre-shock updates in $[t^*-D, t^*-1]$ are shared, or absent under isolated evaluation from $t^*$). Then throughout the entire $D$-day blind window $c \in [t^*, t^*+D-1]$:
+\[
+  q_c^{\mathrm{ET}} \ge q_c^{\mathrm{Delay}}, \qquad \mathrm{err}_c^{\mathrm{ET}} \le \mathrm{err}_c^{\mathrm{Delay}} \qquad \forall\, c \in [t^*, t^* + D - 1],
+\]
+with strict inequality $q_c^{\mathrm{ET}} > q_c^{\mathrm{Delay}}$ as soon as $\min_{t \in [t^*, c]}(t + \tau_t^U) \le c < t^* + D$. Moreover, under a sustained shift of severity $s > 1$ with deterministic latency $\tau(s) < D$, the effective blind period drops from $D$ to $\tau(s) + O(\log s / \eta)$.
+\end{theorem}
+
+\begin{proposition}[Withholding boundary and impossibility]\label{prop:withholding}
+Suppose reporting is withheld on report dates $[h, h+L)$ ($r=0$) and released in a batch on $c_{\mathrm{dump}} = h + L$. Then:
+\begin{enumerate}[leftmargin=1.4em]
+  \item Every upper-tail miscoverage row $t \in [h, h+L)$ satisfies $\tau_t^U \ge (h+L)-t$, and early triggers within $[h, h+L)$ fire simultaneously on $c_{\mathrm{dump}} = h+L$. No causal controller can adjust $q_c$ prior to $h+L$, so \texttt{ET-ACI} and \texttt{Delayed-ACI} suffer identical errors over $[h, h+L)$.
+  \item Under \textbf{pure isolated withholding} (reporting returns to nominal behavior for $t \ge h+L$), excess 14-day deficit reduction over Wait-$D$ \texttt{Delayed-ACI} is exactly $0\%$. Under a \textbf{persistent shift preceded by $L$-day withholding} evaluated over $[h, h+W)$ ($W > L$), causal excess-deficit reduction is bounded above by $(W - L)/W$ (at most $64\%$ for $L=5$ and $50\%$ for $L=7$ on $W=14$).
+\end{enumerate}
+\end{proposition}
+
+\subsection{Nonlinear Step-Size Stability and \texorpdfstring{$\Lambda_t$}{Lambda t} Error Concentration}\label{sec:th-stab}
+
+\begin{proposition}[Local Schur limit vs.\ finite-amplitude delay damping]\label{prop:stability}
+Around an equilibrium margin $q^*$ with local residual density slope $m = f_{\mathrm{res}}(q^*) > 0$:
+\begin{enumerate}[leftmargin=1.4em]
+  \item \textbf{Local linear limit:} Marginal misses ($s = e^{\delta q} \to 1^+$) certify near $\tau(1^+) \approx D$, so both \texttt{Delayed-ACI} and \texttt{ET-ACI} share the linearized recursion $\delta q_{c+1} \approx \delta q_c - (\eta m)\,\delta q_{c-D}$, whose exact Schur stability threshold~\cite{kuruklis1994asymptotic} is
+  \[
+    \eta m < 2\sin\!\left(\frac{\pi}{2(2D+1)}\right) \approx \frac{\pi}{2D+1} \qquad (= 0.0730 \text{ at } D = 21).
+  \]
+  \item \textbf{Nonlinear finite-amplitude damping:} Under \texttt{ET-ACI}, whenever $\eta$ crosses the linear threshold and drives a downward excursion $\Delta q = q^* - q_c > 0$, overshoots scale as $s \approx e^{\Delta q} > 1$ and collapse the effective feedback delay to $\tau(e^{\Delta q}) \ll D$, widening the finite-amplitude stabilizing threshold proportionally to $(2D+1)/(2\tau(e^{\Delta q}) + 1)$ and arresting limit cycles.
+\end{enumerate}
+\end{proposition}
+
+\begin{proposition}[Renewal-ratio error concentration]\label{prop:lambda}
+Under~\eqref{eq:lambda-def} and log decomposition $\log(\Lambda_c / \hat{\Lambda}_c) = \log(S_c / \hat{S}_c) - \log(\Omega_c / \hat{\Omega}_c) = e_{\mathrm{num},c} - e_{\mathrm{den},c}$, numerator errors cover lags $0$--$6$ (median lag-$0$ RKI completeness $\approx 30.5\%$), whereas $\Omega_c$ averages over lags $1$--$20$ weighted by $W_{\mathrm{GI}}$ (effective mean lag $\approx 9$\,d, where $F_9^{\mathrm{RKI}} > 0.90$). Consequently $\mathrm{Var}(e_{\mathrm{num},c}) \gg \mathrm{Var}(e_{\mathrm{den},c})$ during routine and natural wave transitions, allowing conformal adaptation on $S_c$ alone to propagate cleanly to $U_c^\Lambda = U_c^S / \hat{\Omega}_c$ while leaving a denominator floor during extreme all-lag shifts and retaining upper/lower asymmetry.
+\end{proposition}

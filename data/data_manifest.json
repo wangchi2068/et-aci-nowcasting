@@ -1,0 +1,50 @@
+{
+  "upstream_rki_source": "KITmetricslab hospitalization-nowcast-hub preprocessed CSV (00+ & age strata)",
+  "datasets": {
+    "rki": {
+      "file": "data/rki_clean_triangles.npz",
+      "sha256": "478deee9cd3c9cf5d150c13a7c0721ad59595754e790aa1d385f54c5480b2984",
+      "n_days": 1334,
+      "date_range": [
+        "2021-04-06",
+        "2024-11-29"
+      ],
+      "n_states": 16,
+      "age_strata": [
+        "00-04",
+        "05-14",
+        "15-34",
+        "35-59",
+        "60-79",
+        "80+"
+      ]
+    },
+    "v2": {
+      "file": "data/v2_dichotomy_suite.npz",
+      "sha256": "303ee084aa64822d09175cab57458de1e3b61abf834f91acfad6a3340084ca11",
+      "regimes": [
+        "P0_Base",
+        "P8_Drift",
+        "P1_Step3",
+        "P2_Step6",
+        "P7_Step6Freeze5",
+        "P4_Freeze3",
+        "P5_Freeze5",
+        "P6_Freeze7"
+      ],
+      "n_outbreaks": 800
+    },
+    "b5_rki_de": {
+      "file": "data/b5_rki_de_predictions.npz",
+      "sha256": "5d633153522643742dc109da079392795f41694a76774238f8fc1f1806859d29",
+      "n_windows": 1230,
+      "c_range": [
+        83,
+        1312
+      ],
+      "seed": 20261202,
+      "checkpoint": "B5_Structured_Surveillance_NPE_Tri.pt"
+    }
+  },
+  "generated_utc": "2026-12-02T09:44:28Z"
+}

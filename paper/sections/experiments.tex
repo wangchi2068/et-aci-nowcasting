@@ -1,0 +1,59 @@
+\section{Experiments and Empirical Results}\label{sec:exp}
+
+\subsection{Pre-Registered Evaluation Protocol and Block Bootstrap}\label{sec:exp-proto}
+
+Real-world evaluation uses $1{,}334$ consecutive complete daily reporting triangles from the German RKI hospitalization hub~\cite{wolffram2023collaborative} (6 April 2021 to 29 November 2024; lags $0$--$21$, zero missing or negative increments) across three panels: $16$ federal states (\texttt{00+} stratum), National DE (\texttt{00+}), and $6$ National DE age strata (\texttt{00-04}, \texttt{05-14}, \texttt{15-34}, \texttt{35-59}, \texttt{60-79}, \texttt{80+}). Every causal wrapper calibrates its initial margin $q_0^U$ on warm-up days $[40, 158]$ ($[83, 158]$ for $B_5$-NPE) and runs strictly online across $1{,}133$ evaluation days ($c \in [180, 1312]$). To isolate high-stress surges and operational reporting waves without post-hoc selection bias, we pre-specify \texttt{worst\_waves} as the top $10\%$ non-overlapping 14-day blocks ($8 \times 14 = 112$ days per series) ranked strictly by the pre-calibrated \texttt{Static} upper-tail error rate prior to inspecting either \texttt{Delayed-ACI} or \texttt{ET-ACI}. Uncertainty is quantified using a joint 28-day block bootstrap ($B = 2{,}000$ resamples, resampling disjoint 28-day calendar blocks jointly across all locations, yielding $n = 34$ active calendar blocks on 16-state worst waves) to preserve both temporal autocorrelation and cross-region dependence. We report unclamped signed nominal gaps ($\mathrm{cov} - 90\%$) rather than clamping over-covering entries to $100\%$ deficit reduction.
+
+\subsection{German RKI Natural Stress Waves: Half-Width Dominance and Model-Agnosticity}\label{sec:exp-rki}
+
+Table~\ref{tab:rki_main} and Figure~\ref{fig:headline} summarize continuous RKI worst-wave performance across panels and base models. Under 16-state \texttt{CL-7d}, static calibration collapses to $54.2\%$ coverage on 7-day hospitalizations $S_t$ and $67.7\%$ on empirical renewal ratios $\Lambda_t$. Wait-21d \texttt{Delayed-ACI} peaks at $80.5\%$ ($S_t$, requiring upper log half-width $w_D = 1.107$) and $82.9\%$ ($\Lambda_t$, $w_D = 0.782$). \texttt{ET-ACI} matches and exceeds both peaks at roughly half the width: $82.1\%$ at $w = 0.566$ ($0.51\times$ $w_D$) on $S_t$ and $85.6\%$ at $w = 0.345$ ($0.44\times$ $w_D$) on $\Lambda_t$. At matched width $w_D$, interpolated \texttt{ET-ACI} reaches $86.2\%$ on $S_t$ ($-3.8$\,pp signed gap; relative deficit reduction $60.2\%$) and $88.6\%$ on $\Lambda_t$ ($-1.4$\,pp gap). Under the conservative 34-block joint bootstrap, discrete matched-width raw coverage gains carry wide intervals ($+4.3$\,pp, $[-2.8, +11.8]$ for $S_t$; $+3.7$\,pp, $[-3.7, +10.9]$ for $\Lambda_t$), whereas Pinball loss and half-width improvements are significant ($-0.034$, $[-0.057, -0.015]$ Pinball difference on $S_t$; $-0.256$, $[-0.424, -0.089]$ width and $-0.032$, $[-0.047, -0.018]$ Pinball difference on $\Lambda_t$). Consistent with Lemma~\ref{lem:cert}, empirical certification delay on 16-state misses drops to median $8$\,d (IQR $4$--$13$\,d, $47.1\%$ within $7$\,d).
+
+The pattern holds across base models and panels. On National DE $B_1$, \texttt{ET-ACI} flips coverage from under-covering ($84.8\%$ on $S_t$, $87.5\%$ on $\Lambda_t$) to above nominal ($93.8\%$, $+3.7$\,pp over-coverage; $94.6\%$, $+4.6$\,pp) and surpasses Delayed-ACI's peak at $0.18\times$ and $0.13\times$ width. Across the six independent DE age strata (\texttt{CL-7d}, Table~\ref{tab:rki_main} and Supplementary Table~\ref{S-tab:s4_ages}), \texttt{ET-ACI} reaches $92.6\%$ vs.\ $87.2\%$ ($0.64\times$ beat width) on $S_t$ and $93.6\%$ vs.\ $86.9\%$ ($0.11\times$ beat width) on $\Lambda_t$. Wrapped around the black-box neural SBI model $B_5$-NPE (whose raw $90\%$ flow quantiles over-cover overall at $100.0\%$ with Pinball $0.044$, whereas conformalizing around its median cuts overall Pinball to $0.026$ at $97.5\%$ coverage), \texttt{ET-ACI} lifts worst-wave coverage from $79.5\%$ (Static) and $87.5\%$ (Delayed peak) to $90.9\%$ ($+0.9$\,pp above nominal). Two-sided $90\%$ bands (Supplementary Table~\ref{S-tab:s2_twosided}) confirm identical dominance: \texttt{ET-ACI} achieves $85.8\%$ coverage at two-sided width $0.971$ (IS90 $1.466$), outperforming Delayed-ACI's $83.9\%$ peak at width $1.690$ (IS90 $2.449$).
+
+\input{tables/table_1_rki_main}
+
+\begin{figure}[!tbp]
+  \centering
+  \includegraphics[width=0.96\linewidth]{figures/fig_01_pareto_rki_headline.png}
+  \caption{Coverage-versus-width Pareto frontiers on German RKI worst-10\% stress waves (horizontal axis is upper log half-width $\bar{q}_U$). Circled markers highlight the \texttt{ET-ACI} operating point matching or beating \texttt{Delayed-ACI}'s peak coverage ($0.51\times$ width on 16-state $S_t$, $0.44\times$ on $\Lambda_t$, $0.64\times$ across 6 DE age strata). Green stars (\texttt{ET-DtACI}) and orange triangles (\texttt{Delayed-DtACI}) show parameter-free multi-expert performance.}
+  \label{fig:headline}
+\end{figure}
+
+Table~\ref{tab:dtaci} evaluates the parameter-free \texttt{DtACI} comparators. With zero step-size tuning, \texttt{ET-DtACI} improves worst-wave coverage over \texttt{Delayed-DtACI} in six of seven comparisons (e.g., $78.5\%$ vs.\ $73.0\%$ on 16-state \texttt{CL-7d} $S_t$, $84.4\%$ vs.\ $80.2\%$ on $\Lambda_t$, $85.0\%$ vs.\ $79.3\%$ across age strata, $87.5\%$ vs.\ $83.9\%$ on $B_5$-NPE), using $0.03$--$0.13$ slightly wider average margins to track surges that Wait-$D$ experts miss, while maintaining tight Pinball parity within $0.005$.
+
+\input{tables/table_2_dtaci_tuningfree}
+
+\subsection{Shift vs.\ Withholding Dichotomy on Isolated Shocks}\label{sec:exp-dich}
+
+Table~\ref{tab:dichotomy} and Figure~\ref{fig:dichotomy} test Theorems~\ref{thm:dominance} and~\ref{prop:withholding} across $160$ isolated 84-day real-RKI episodes ($t^* = 42$) and eight paired regimes from the frozen T2 v2 suite ($N = 100$ per regime). On isolated shocks evaluated within the 14-day blind window $[t^*, t^*+13]$, Wait-$D$ \texttt{Delayed-ACI} receives zero post-shock updates regardless of $\eta$ (horizontal dashed lines in Figure~\ref{fig:dichotomy}a--b). Under every \textbf{shift-type anomaly} ($+3$\,d step, $+5$\,d step, $+4$\,d logistic drift, $+6$\,d step) and mixed step-plus-freeze shocks, \texttt{ET-ACI} certifies errors in $2$--$4$\,d and slashes 14-day 90\% Pinball loss by $37.2\%$--$55.4\%$ (fixed-$\eta$) and $22.0\%$--$40.8\%$ (parameter-free \texttt{ET-DtACI}). Under every \textbf{pure withholding anomaly} (RKI 5-day and 7-day freezes; v2 3-, 5-, and 7-day freezes), no counts escape during withholding, yielding $0.0\%$--$0.7\%$ Pinball reduction exactly as predicted by Proposition~\ref{prop:withholding}. Under stationary null conditions (\texttt{RKI Stationary/Null} and \texttt{T2 v2 P0\_Base}), \texttt{ET-ACI} preserves nominal $92.1\%$--$93.3\%$ coverage with zero degradation.
+
+\input{tables/table_3_dichotomy}
+
+\begin{figure}[!tbp]
+  \centering
+  \includegraphics[width=0.96\linewidth]{figures/fig_02_shift_vs_withholding.png}
+  \caption{Shift-versus-withholding dichotomy and Lemma~\ref{lem:cert} latency profile. Panels A--B: under shift anomalies, \texttt{ET-ACI} and \texttt{ET-DtACI} slash 14-day Pinball loss while Wait-21d \texttt{Delayed-ACI} remains frozen. Panel C: under pure 5-day withholding, no early triggers occur prior to batch release (Proposition~\ref{prop:withholding}). Panel D: empirical RKI certification delay $\tau(s)$ drops steeply with overshoot severity $s$.}
+  \label{fig:dichotomy}
+\end{figure}
+
+\subsection{Step-Size Stability Region and \texorpdfstring{$\Lambda_t$}{Lambda t} Error Decomposition}\label{sec:exp-stab}
+
+Figure~\ref{fig:stability} and Supplementary Table~\ref{S-tab:s3_stability} verify Proposition~\ref{prop:stability} over 1,133 continuous days on 16-state RKI. From empirical density estimates around $q_{90}$ ($m = 0.904$ for \texttt{CL-7d}, $m = 0.880$ for $B_1$), the linear Schur boundary~\cite{kuruklis1994asymptotic} sits at $\eta_{\mathrm{crit}} = 0.081$--$0.083$. Below $\eta = 0.08$, both controllers hold $89.6\%$--$90.0\%$ coverage cleanly. Above $\eta = 0.08$, \texttt{Delayed-ACI} enters violent limit-cycle oscillation: margin $\mathrm{SD}(q_c^U)$ surges from $0.25$ to $1.35$ and coverage collapses monotonically to $71.6\%$--$72.8\%$ at $\eta = 1.20$. Under \texttt{ET-ACI}, finite-amplitude downward excursions trigger $\tau \le 3$\,d feedback, holding overall coverage tightly at $88.8\%$--$90.3\%$ across $\eta \in [0.01, 1.20]$ ($15\times$ past $\eta_{\mathrm{crit}}$).
+
+\begin{figure}[!tbp]
+  \centering
+  \includegraphics[width=0.96\linewidth]{figures/fig_03_stability_region.png}
+  \caption{Empirical step-size stability across 1,133 continuous RKI days (16 states). Above the linear Schur threshold $\eta_{\mathrm{crit}} \approx 0.08$, \texttt{Delayed-ACI} suffers limit-cycle breakdown (coverage collapsing to $71.6\%$--$72.8\%$, margin SD surging to $1.35$), while \texttt{ET-ACI} stabilizes via finite-amplitude delay damping up to $\eta = 1.20$.}
+  \label{fig:stability}
+\end{figure}
+
+Finally, Table~\ref{tab:lambda_decomp} and Figure~\ref{fig:lambda} verify Proposition~\ref{prop:lambda}. Across all five RKI panels and windows, numerator log-residual variance $\mathrm{Var}(e_{\mathrm{num}})$ accounts for $82.5\%$--$93.5\%$ of $\mathrm{Var}(e_{\mathrm{num}}) + \mathrm{Var}(e_{\mathrm{den}})$ ($93.2\%$--$93.5\%$ on national worst waves and $84.4\%$--$85.6\%$ across states), while $90$th-percentile under-prediction in $\Lambda_t$ ($0.275$--$0.277$) closely tracks the numerator tail ($0.369$--$0.385$).
+
+\input{tables/table_4_lambda_decomp}
+
+\begin{figure}[!tbp]
+  \centering
+  \includegraphics[width=0.96\linewidth]{figures/fig_04_lambda_decomposition.png}
+  \caption{Exact log-error decomposition $\log(\Lambda_t/\hat{\Lambda}_t) = \log(S_t/\hat{S}_t) - \log(\Omega_t/\hat{\Omega}_t)$ across RKI panels (Proposition~\ref{prop:lambda}). Because $84\%$--$93\%$ of variance concentrates in the immature numerator $S_t$, early certification on $S_t$ carries directly into $\Lambda_t$.}
+  \label{fig:lambda}
+\end{figure}
