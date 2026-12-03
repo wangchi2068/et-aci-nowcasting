@@ -68,8 +68,11 @@ def main() -> None:
         sha = man["datasets"][dkey]["sha256"]
         chk(f"SHA-256 {dkey} in declarations", sha in secs["declarations"], sha[:12])
     chk("18 unit tests in declarations", "18 unit tests" in secs["declarations"])
+    chk("Funding statement in declarations", "no specific grant from any funding agency" in secs["declarations"])
+    readme_txt = open(os.path.join(PROJ_DIR, "README.md"), encoding="utf-8").read()
+    chk("README reports 18 unit tests and 28 BibTeX entries", ("18 unit tests" in readme_txt) and ("28 verified entries" in readme_txt))
 
-    # 3. Suite 1: Contextual binding on 16 States CL-7d, Nested-CV, Del-PID, Real Delta/Omicron surge
+    # 3. Suite 1: Contextual binding on 16 States CL-7d, Nested-CV, Del-PID, Real Delta/Omicron surge, Sensitivities
     r16 = s1["runs"]["All_16_States__CL-7d"]
     ov05 = r16["S_overall"]["fixed"]["eta_0.05"]
     w05 = r16["S_winter"]["fixed"]["eta_0.05"]
@@ -80,6 +83,23 @@ def main() -> None:
         bool(re.search(rf"ET-NestedCV.*?{nc_ov['et']['score']:.4f}.*?Delayed-NestedCV.*?{nc_ov['delayed']['score']:.4f}", secs["abstract"]))
         and f"{nc_ov['bb']['pinball_diff'][1]:+.4f}" in secs["abstract"]
         and f"{nc_ov['bb']['pinball_diff'][2]:+.4f}" in secs["abstract"],
+    )
+    er365 = s1["emp_roll_window_sweep_16st"]["w365"]["overall"]
+    chk(
+        "Contextual: Abstract reports Static, EmpRoll(365), and 80+d caveats",
+        f"{r16['S_overall']['static']['score']:.4f}" in secs["abstract"]
+        and f"{er365['score']:.4f}" in secs["abstract"]
+        and "crosses zero" in secs["abstract"]
+        and "80+d finalized truth" in secs["abstract"],
+    )
+    blk_s = s1["block_length_sensitivity_16st"]
+    p28 = s1["paired_28d_cis_16st"]["overall"]
+    chk(
+        "Contextual: EmpRoll sweep, cal-year breakdown, block-length & paired 28d CIs in Table S2",
+        f"{100*er365['cov']:.1f}%" in tables_norm["table_s2_twosided_sensitivity"]
+        and f"{blk_s['block_168d']['etncv_minus_delncv']['pinball_diff'][1]:+.4f}" in tables_norm["table_s2_twosided_sensitivity"]
+        and f"{p28['et_ncv_minus_emp60']['pinball_diff'][2]:+.4f}" in tables_norm["table_s2_twosided_sensitivity"]
+        and f"{100*s1['calendar_year_breakdown_16st']['2021']['et_ncv']['cov']:.1f}" in tables_norm["table_s2_twosided_sensitivity"],
     )
     wci_str = re.escape(f"[{w05['bb']['width_diff'][1]:+.3f}, {w05['bb']['width_diff'][2]:+.3f}]")
     chk(
@@ -98,9 +118,12 @@ def main() -> None:
 
     # 4. Suite 2: Dengue, ALL 6 Raw RKI panels, D=40, and NaN-free 80+d truth
     den = s2["pr_dengue"]
+    den_main = den["ebcl_hyperparam_sensitivity"]["w070_k15_t52_main"]["dtaci_et_hi"]
     chk(
-        "Contextual: PR Dengue High-Season ET-DtACI 86.8% vs Static 78.9%",
-        bool(re.search(rf"ET-DtACI.*?{100*den['high_season']['dtaci']['cov_et']:.1f}% vs\. {100*den['high_season']['static']['cov']:.1f}% Static", secs["abstract"])),
+        "Contextual: PR Dengue High-Season ET-DtACI 86.8% vs Static 78.9% & sensitivity parity",
+        bool(re.search(rf"ET-DtACI.*?{100*den['high_season']['dtaci']['cov_et']:.1f}% vs\. {100*den['high_season']['static']['cov']:.1f}% Static", secs["abstract"]))
+        and abs(den_main["cov"] - den["high_season"]["dtaci"]["cov_et"]) < 1e-12
+        and abs(den_main["pb"] - den["high_season"]["dtaci"]["score_et"]) < 1e-12,
     )
     raw16 = s2["raw_rki"]["all_panels"]["All_16_States__CL-7d"]
     chk(

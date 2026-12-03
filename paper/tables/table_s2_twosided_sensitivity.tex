@@ -1,7 +1,7 @@
 \begin{table}[!tbp]
 \centering\footnotesize
 \setlength{\tabcolsep}{3.2pt}
-\caption{Sensitivity, ablations, real epidemiological surge episodes, original-count Pinball, and out-of-sample backfill detector ROC on 16-state RKI and Puerto Rico Dengue.}
+\caption{Sensitivity, ablations, \texttt{Empirical-Roll} window sweep, calendar-year breakdown, block-length sensitivity and paired CIs, real surge episodes, original-count Pinball, and backfill detector ROC on 16-state RKI and Puerto Rico Dengue.}
 \label{tab:s2_twosided}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}lrr@{}}
@@ -20,7 +20,24 @@ $q$-DtACI learning-rate $l_w \in \{2, 10, 30\}$ cov (log pb) & Del: 92.9 / 89.1 
 \midrule
 Real RKI Nov--Dec 2021 Delta/Omicron ($n=61$d, Stat: 73.9\%, pb 0.0458) & Del 0.01 / 0.05: 73.1 (0.0447) / 71.7\% (0.0586) & ET 0.01 / 0.05: 77.2 (0.0408) / 80.6\% (0.0448) \\
 Real RKI Sep--Oct 2022 Autumn ($n=47$d, Stat: 84.8\%, pb 0.0346) & Del 0.05 / PID: 87.2 (0.0530) / 84.4\% (0.0577) & ET 0.05 / NCV: 87.2 (0.0375) / 84.6\% (0.0348) \\
-Dengue EB-CL prior/win sens.\ ($w_1=0.5$ / $t_w=78$w High ET-DtACI) & Main ($0.7,1.5,52$): 86.5\% (0.122) & $w_1{=}0.5$: 86.8\%, $t_w{=}78$: 88.3\% \\
+Dengue EB-CL prior/win sens.\ ($w_1=0.5$ / $t_w=78$w High ET-DtACI) & Main ($0.7,1.5,52$): 86.8\% (0.123) & $w_1{=}0.5$: 86.8\%, $t_w{=}78$: 86.0\% \\
+\midrule
+Emp-Roll window sweep ($W=60, 90, 120$d; 16 St.\ $S^{(21)}$) & W60: 86.0\% (0.0388) / W90: 86.6\% (0.0388) & W120: 87.0\% (0.0388) \\
+Emp-Roll window sweep ($W=180, 365$d, Expanding) & W180: 87.6\% (0.0389) / W365: 89.5\% (0.0376) & Exp: 90.6\% (0.0373) \\
+Calendar yr 2021 (90d): Stat / ER60 / ER365 & Stat: 79.6\% (0.0396) / ER60: 84.4\% (0.0402) & ER365: 80.8\% (0.0406) \\
+Calendar yr 2021 (90d): Del vs.\ ET (0.01 / 0.05 / NCV) & Del: 79.0 (0.0389) / 78.3 (0.0484) / 74.8\% (0.0563) & ET: 81.9 (0.0362) / 84.7 (0.0390) / 87.8\% (0.0404) \\
+Calendar yr 2022 (365d): Stat / ER60 / ER365 & Stat: 90.3\% (0.0302) / ER60: 85.8\% (0.0333) & ER365: 92.1\% (0.0315) \\
+Calendar yr 2022 (365d): Del vs.\ ET (0.01 / 0.05 / NCV) & Del: 91.8 (0.0326) / 91.5 (0.0541) / 91.0\% (0.0351) & ET: 91.6 (0.0314) / 91.1 (0.0377) / 90.4\% (0.0329) \\
+Calendar yr 2023 (365d): Stat / ER60 / ER365 & Stat: 89.6\% (0.0387) / ER60: 85.7\% (0.0401) & ER365: 88.3\% (0.0393) \\
+Calendar yr 2023 (365d): Del vs.\ ET (0.01 / 0.05 / NCV) & Del: 89.6 (0.0392) / 90.5 (0.0487) / 89.5\% (0.0391) & ET: 89.7 (0.0386) / 89.9 (0.0423) / 89.5\% (0.0392) \\
+Calendar yr 2024 (313d): Stat / ER60 / ER365 & Stat: 91.8\% (0.0414) / ER60: 86.9\% (0.0435) & ER365: 90.5\% (0.0419) \\
+Calendar yr 2024 (313d): Del vs.\ ET (0.01 / 0.05 / NCV) & Del: 90.4 (0.0429) / 89.7 (0.0516) / 90.3\% (0.0430) & ET: 90.6 (0.0422) / 89.9 (0.0448) / 90.1\% (0.0417) \\
+\midrule
+Block-length sens.\ 28/84/168d ($\Delta\mathrm{pb}$ ET(0.05)$-$Del(0.05)) & 28d: [-0.0123, -0.0077] / 84d: [-0.0134, -0.0070] & 168d: [-0.0135, -0.0066] \\
+Block-length sens.\ 28/84/168d ($\Delta\mathrm{pb}$ ET(0.01)$-$Del(0.01)) & 28d: [-0.0013, -0.0007] / 84d: [-0.0014, -0.0007] & 168d: [-0.0015, -0.0006] \\
+Block-length sens.\ 28/84/168d ($\Delta\mathrm{pb}$ ET-NCV$-$Del-NCV) & 28d: [-0.0044, -0.0008] / 84d: [-0.0049, -0.0005] & 168d: [-0.0053, -0.0003] \\
+Paired 28d block CIs ($\Delta\mathrm{pb}$): ET-NCV vs.\ Stat / ER60 & vs.\ Stat: +0.0012 [-0.0001, +0.0025] & vs.\ ER60: -0.0009 [-0.0019, +0.0002] \\
+Paired 28d block CIs ($\Delta\mathrm{pb}$): NCV$-$ER365 / ET(0.01)$-$Stat & NCV$-$ER365: +0.0004 [-0.0005, +0.0013] & ET01$-$Stat: +0.0003 [-0.0007, +0.0013] \\
 \midrule
 Heavy downward-rev.\ stress ($\eta=0.05$, FTR 28.4\%) & Unrec: 92.3\% ($w=0.215$) & Rec: 90.5\% ($w=0.188$) \\
 Backfill drop detector (All / Holdout ROC-AUC 0.659) & Pure $r=0$ / 85\% Freeze: 72.5\% / 72.5\% & Shift +3d / Drift / Null FPR: 15.6\% / 16.2\% / 16.9\% \\

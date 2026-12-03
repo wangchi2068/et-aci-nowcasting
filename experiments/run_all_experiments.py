@@ -506,6 +506,102 @@ def run_suite1_rki_continuous(rki: dict) -> dict:
         "lag0_only_eta05_win": r_lag0["ET-ACI"][0.05]["windows"]["winter_waves"],
         "dtaci_lr_sensitivity": dt_lr_grid,
     }
+
+    # Sensitivity 1: Empirical-Roll window sweep (60..365 + expanding) on 16-State CL-7d
+    emp_sweep = {}
+    er365_ep = None
+    for rw in (60, 90, 120, 180, 365, None):
+        rkey = f"w{rw}" if rw is not None else "expanding"
+        er_w = run_empirical_rolling_baseline(
+            b16["S_obs_H"], b16["S_hat"], H=DELAY_MAX,
+            cal_start=cal_start, cal_end=eval_start - DELAY_MAX,
+            eval_start=eval_start, eval_end=eval_end, roll_win=rw,
+            window_masks={"winter_waves": w16}, return_trajectories=(rw == 365),
+        )
+        if rw == 365:
+            er365_ep = er_w
+        emp_sweep[rkey] = {
+            "roll_win": rw if rw is not None else "expanding",
+            "overall": {
+                "cov": float(er_w["overall"]["cov_mean"]),
+                "width": float(er_w["overall"]["width_mean"]),
+                "score": float(er_w["overall"]["score_mean"]),
+                "score_raw": float(er_w["overall"]["score_raw_mean"]),
+            },
+            "winter": {
+                "cov": float(er_w["windows"]["winter_waves"]["cov_mean"]),
+                "width": float(er_w["windows"]["winter_waves"]["width_mean"]),
+                "score": float(er_w["windows"]["winter_waves"]["score_mean"]),
+                "score_raw": float(er_w["windows"]["winter_waves"]["score_raw_mean"]),
+            },
+        }
+    out["emp_roll_window_sweep_16st"] = emp_sweep
+
+    # Sensitivity 2: Calendar-year breakdown (2021-2024) on 16-State CL-7d
+    years_arr = np.array([int(str(dt)[:4]) for dt in dates], dtype=np.int64)
+    cal_years = {}
+    for yr in (2021, 2022, 2023, 2024):
+        m_yr = (years_arr == yr) & (np.arange(T) >= eval_start) & (np.arange(T) < eval_end)
+        mm_yr = np.broadcast_to(m_yr[None, :], (16, T))
+
+        def _yr_stat(res_obj: dict) -> dict:
+            return {
+                "cov": float(res_obj["cov_full"][mm_yr].mean()),
+                "width": float(res_obj["qU_traj"][mm_yr].mean()),
+                "score": float(res_obj["pb_full"][mm_yr].mean()),
+            }
+
+        cal_years[str(yr)] = {
+            "n_days": int(m_yr.sum()),
+            "static": _yr_stat(r16_ep["Static"]),
+            "emp_roll_60": _yr_stat(er16_ep),
+            "emp_roll_365": _yr_stat(er365_ep),
+            "del_01": _yr_stat(r16_ep["Delayed-ACI"][0.01]),
+            "et_01": _yr_stat(r16_ep["ET-ACI"][0.01]),
+            "del_05": _yr_stat(r16_ep["Delayed-ACI"][0.05]),
+            "et_05": _yr_stat(r16_ep["ET-ACI"][0.05]),
+            "del_ncv": _yr_stat(nc16_ep["Delayed-NestedCV"]),
+            "et_ncv": _yr_stat(nc16_ep["ET-NestedCV"]),
+        }
+    out["calendar_year_breakdown_16st"] = cal_years
+
+    # Sensitivity 3: Block-length sensitivity (28, 84, 168d) & additional 28d paired CIs on 16-State CL-7d
+    sl16 = slice(eval_start, eval_end)
+    w16_sl = w16[:, sl16]
+
+    def _pair_ci(a_obj: dict, b_obj: dict, bl: int, mk=None) -> dict:
+        return block_bootstrap_pair(
+            a_obj["cov_full"][:, sl16], b_obj["cov_full"][:, sl16],
+            a_obj["qU_traj"][:, sl16], b_obj["qU_traj"][:, sl16],
+            a_obj["pb_full"][:, sl16], b_obj["pb_full"][:, sl16],
+            block_len=bl, active_mask=mk,
+        )
+
+    blk_sens = {}
+    for bl in (28, 84, 168):
+        blk_sens[f"block_{bl}d"] = {
+            "et05_minus_del05": _pair_ci(r16_ep["ET-ACI"][0.05], r16_ep["Delayed-ACI"][0.05], bl),
+            "et01_minus_del01": _pair_ci(r16_ep["ET-ACI"][0.01], r16_ep["Delayed-ACI"][0.01], bl),
+            "etncv_minus_delncv": _pair_ci(nc16_ep["ET-NestedCV"], nc16_ep["Delayed-NestedCV"], bl),
+        }
+    out["block_length_sensitivity_16st"] = blk_sens
+
+    out["paired_28d_cis_16st"] = {
+        "overall": {
+            "et_ncv_minus_static": _pair_ci(nc16_ep["ET-NestedCV"], r16_ep["Static"], 28),
+            "et_ncv_minus_emp60": _pair_ci(nc16_ep["ET-NestedCV"], er16_ep, 28),
+            "et_ncv_minus_emp365": _pair_ci(nc16_ep["ET-NestedCV"], er365_ep, 28),
+            "et01_minus_static": _pair_ci(r16_ep["ET-ACI"][0.01], r16_ep["Static"], 28),
+            "et05_minus_static": _pair_ci(r16_ep["ET-ACI"][0.05], r16_ep["Static"], 28),
+        },
+        "winter": {
+            "et_ncv_minus_static": _pair_ci(nc16_ep["ET-NestedCV"], r16_ep["Static"], 28, w16_sl),
+            "et_ncv_minus_emp60": _pair_ci(nc16_ep["ET-NestedCV"], er16_ep, 28, w16_sl),
+            "et_ncv_minus_emp365": _pair_ci(nc16_ep["ET-NestedCV"], er365_ep, 28, w16_sl),
+            "et01_minus_static": _pair_ci(r16_ep["ET-ACI"][0.01], r16_ep["Static"], 28, w16_sl),
+            "et05_minus_static": _pair_ci(r16_ep["ET-ACI"][0.05], r16_ep["Static"], 28, w16_sl),
+        },
+    }
     return out
 
 
@@ -549,7 +645,7 @@ def run_suite2_external_and_robustness(rki: dict, raw: dict, den: dict) -> dict:
         window_masks={"high_season": hi_mask}, return_trajectories=True, y_eval=yf26_d,
     )
 
-    # Dengue EB-CL-weekly hyperparameter sensitivity grid
+    # Dengue EB-CL-weekly hyperparameter sensitivity grid (direct call to parameterized main builder)
     den_hp_sens = {}
     for w1, k_pr, t_w, hkey in [
         (0.5, 1.5, 52, "w050_k15_t52"),
@@ -559,28 +655,13 @@ def run_suite2_external_and_robustness(rki: dict, raw: dict, den: dict) -> dict:
         (0.7, 1.5, 36, "w070_k15_t36"),
         (0.7, 1.5, 78, "w070_k15_t78"),
     ]:
-        # Recompute EB-CL causally with custom weights / prior k / train_win
-        w_inc = den["weekly_inc"]
-        Tw_h, Dp1_h = w_inc.shape
-        H_h = Dp1_h - 1
-        y_cum_h = np.cumsum(w_inc, axis=1)
-        y_obs8_h = y_cum_h[:, -1].copy()
-        y_fin_h = y_obs8_h + den["y_ov"]
-        nh_h = y_cum_h[:, 0].copy()
-        for cc in range(t_w + H_h, Tw_h):
-            t0_w = max(0, cc - t_w - H_h)
-            t1_w = cc - H_h
-            mat_w = np.maximum(y_obs8_h[t0_w:t1_w], 0.0).sum()
-            F0_h = float(np.clip(y_cum_h[t0_w:t1_w, 0].sum() / max(mat_w, 1.0), 0.015, 0.99))
-            F1_h = float(np.clip(y_cum_h[t0_w:t1_w, 1].sum() / max(mat_w, 1.0), 0.05, 0.99))
-            F2_h = float(np.clip(y_cum_h[t0_w:t1_w, 2].sum() / max(mat_w, 1.0), 0.10, 0.99))
-            n1_h = y_cum_h[cc - 1, 1] / F1_h
-            n2_h = y_cum_h[cc - 2, 2] / F2_h
-            mu_c_h = max(w1 * n1_h + (1.0 - w1) * n2_h, 1.0)
-            nh_h[cc] = max((y_cum_h[cc, 0] + k_pr) / (F0_h + k_pr / mu_c_h), y_cum_h[cc, 0])
-        pc_h = y_cum_h[None, :, :]
-        r_h = run_one_sided_conformal(pc_h, y_obs8_h[None, :], nh_h[None, :], H=8, cal_start=64, cal_end=ev_st_d - 8, eval_start=ev_st_d, eval_end=ev_ed_d, etas=(0.05,), window_masks={"high_season": hi_mask}, y_eval=y_fin_h[None, :])
-        dt_h = run_dtaci_conformal(pc_h, y_obs8_h[None, :], nh_h[None, :], H=8, cal_start=64, cal_end=ev_st_d - 8, eval_start=ev_st_d, eval_end=ev_ed_d, window_masks={"high_season": hi_mask}, y_eval=y_fin_h[None, :])
+        bd_h = build_weekly_dengue_nowcasts(
+            den["weekly_inc"], den["y_ov"], delay_max=8, min_c=64,
+            train_win=t_w, w1=w1, k_prior=k_pr,
+        )
+        pc_h, y_obs8_h, y_fin_h, nh_h = bd_h["partial_cum"], bd_h["y_obs_H"], bd_h["y_final"], bd_h["N_hat"]
+        r_h = run_one_sided_conformal(pc_h, y_obs8_h, nh_h, H=8, cal_start=64, cal_end=ev_st_d - 8, eval_start=ev_st_d, eval_end=ev_ed_d, etas=(0.05,), window_masks={"high_season": hi_mask}, y_eval=y_fin_h)
+        dt_h = run_dtaci_conformal(pc_h, y_obs8_h, nh_h, H=8, cal_start=64, cal_end=ev_st_d - 8, eval_start=ev_st_d, eval_end=ev_ed_d, window_masks={"high_season": hi_mask}, y_eval=y_fin_h)
         den_hp_sens[hkey] = {
             "static_ov": r_h["Static"]["overall"]["cov_mean"],
             "static_hi": r_h["Static"]["windows"]["high_season"]["cov_mean"],
@@ -1534,6 +1615,10 @@ def make_all_tables(s1: dict, s2: dict, s3: dict, s4: dict) -> None:
             f"{100*dte['cov_mean']:.1f}\\% ({dte['score_mean']:.3f}) \\\\"
         )
     # Valid NaN-free 80+d truth rows (last 2 cols give eta=0.01 Del / ET)
+    lines2_ext.append(r"\midrule")
+    lines2_ext.append(
+        r"\emph{Finalized $80{+}$d check} & \emph{(cols 7--8: Del/ET $\eta{=}0.01$)} & & & & & \emph{Del $0.01$ (pb)} & \emph{ET $0.01$ (pb)} \\"
+    )
     lines2_ext.append(
         f"$D{{=}}21$ vs $80{{+}}$d (NaN-free) & Overall (1,095d) & "
         f"{100*v80['static']['overall']['cov']:.1f}\\% ({v80['static']['overall']['score']:.3f}) & "
@@ -1694,11 +1779,15 @@ def make_all_tables(s1: dict, s2: dict, s3: dict, s4: dict) -> None:
     ep_aut = s1["real_episodes"]["sep_oct_2022_autumn"]
     roc_h = bf["roc_holdout_last5"]
     den_hp = den["ebcl_hyperparam_sensitivity"]
+    emp_sw = s1["emp_roll_window_sweep_16st"]
+    cal_yr = s1["calendar_year_breakdown_16st"]
+    blk_s = s1["block_length_sensitivity_16st"]
+    p28 = s1["paired_28d_cis_16st"]["overall"]
     s2_lines = [
         r"\begin{table}[!tbp]",
         r"\centering\footnotesize",
         r"\setlength{\tabcolsep}{3.2pt}",
-        r"\caption{Sensitivity, ablations, real epidemiological surge episodes, original-count Pinball, and out-of-sample backfill detector ROC on 16-state RKI and Puerto Rico Dengue.}",
+        r"\caption{Sensitivity, ablations, \texttt{Empirical-Roll} window sweep, calendar-year breakdown, block-length sensitivity and paired CIs, real surge episodes, original-count Pinball, and backfill detector ROC on 16-state RKI and Puerto Rico Dengue.}",
         r"\label{tab:s2_twosided}",
         r"\resizebox{\textwidth}{!}{%",
         r"\begin{tabular}{@{}lrr@{}}",
@@ -1757,6 +1846,57 @@ def make_all_tables(s1: dict, s2: dict, s3: dict, s4: dict) -> None:
         f"Dengue EB-CL prior/win sens.\\ ($w_1=0.5$ / $t_w=78$w High ET-DtACI) & "
         f"Main ($0.7,1.5,52$): {100*den_hp['w070_k15_t52_main']['dtaci_et_hi']['cov']:.1f}\\% ({den_hp['w070_k15_t52_main']['dtaci_et_hi']['pb']:.3f}) & "
         f"$w_1{{=}}0.5$: {100*den_hp['w050_k15_t52']['dtaci_et_hi']['cov']:.1f}\\%, $t_w{{=}}78$: {100*den_hp['w070_k15_t78']['dtaci_et_hi']['cov']:.1f}\\% \\\\"
+    )
+    s2_lines.append(r"\midrule")
+    s2_lines.append(
+        f"Emp-Roll window sweep ($W=60, 90, 120$d; 16 St.\\ $S^{{(21)}}$) & "
+        f"W60: {100*emp_sw['w60']['overall']['cov']:.1f}\\% ({emp_sw['w60']['overall']['score']:.4f}) / W90: {100*emp_sw['w90']['overall']['cov']:.1f}\\% ({emp_sw['w90']['overall']['score']:.4f}) & "
+        f"W120: {100*emp_sw['w120']['overall']['cov']:.1f}\\% ({emp_sw['w120']['overall']['score']:.4f}) \\\\"
+    )
+    s2_lines.append(
+        f"Emp-Roll window sweep ($W=180, 365$d, Expanding) & "
+        f"W180: {100*emp_sw['w180']['overall']['cov']:.1f}\\% ({emp_sw['w180']['overall']['score']:.4f}) / W365: {100*emp_sw['w365']['overall']['cov']:.1f}\\% ({emp_sw['w365']['overall']['score']:.4f}) & "
+        f"Exp: {100*emp_sw['expanding']['overall']['cov']:.1f}\\% ({emp_sw['expanding']['overall']['score']:.4f}) \\\\"
+    )
+    for yr_s in ("2021", "2022", "2023", "2024"):
+        yc = cal_yr[yr_s]
+        s2_lines.append(
+            f"Calendar yr {yr_s} ({yc['n_days']}d): Stat / ER60 / ER365 & "
+            f"Stat: {100*yc['static']['cov']:.1f}\\% ({yc['static']['score']:.4f}) / ER60: {100*yc['emp_roll_60']['cov']:.1f}\\% ({yc['emp_roll_60']['score']:.4f}) & "
+            f"ER365: {100*yc['emp_roll_365']['cov']:.1f}\\% ({yc['emp_roll_365']['score']:.4f}) \\\\"
+        )
+        s2_lines.append(
+            f"Calendar yr {yr_s} ({yc['n_days']}d): Del vs.\\ ET (0.01 / 0.05 / NCV) & "
+            f"Del: {100*yc['del_01']['cov']:.1f} ({yc['del_01']['score']:.4f}) / {100*yc['del_05']['cov']:.1f} ({yc['del_05']['score']:.4f}) / {100*yc['del_ncv']['cov']:.1f}\\% ({yc['del_ncv']['score']:.4f}) & "
+            f"ET: {100*yc['et_01']['cov']:.1f} ({yc['et_01']['score']:.4f}) / {100*yc['et_05']['cov']:.1f} ({yc['et_05']['score']:.4f}) / {100*yc['et_ncv']['cov']:.1f}\\% ({yc['et_ncv']['score']:.4f}) \\\\"
+        )
+    s2_lines.append(r"\midrule")
+    for bkey, blbl in [
+        ("et05_minus_del05", r"ET(0.05)$-$Del(0.05)"),
+        ("et01_minus_del01", r"ET(0.01)$-$Del(0.01)"),
+        ("etncv_minus_delncv", r"ET-NCV$-$Del-NCV"),
+    ]:
+        c28 = blk_s["block_28d"][bkey]["pinball_diff"]
+        c84 = blk_s["block_84d"][bkey]["pinball_diff"]
+        c168 = blk_s["block_168d"][bkey]["pinball_diff"]
+        s2_lines.append(
+            f"Block-length sens.\\ 28/84/168d ($\\Delta\\mathrm{{pb}}$ {blbl}) & "
+            f"28d: [{c28[1]:+.4f}, {c28[2]:+.4f}] / 84d: [{c84[1]:+.4f}, {c84[2]:+.4f}] & "
+            f"168d: [{c168[1]:+.4f}, {c168[2]:+.4f}] \\\\"
+        )
+    c_ns = p28["et_ncv_minus_static"]["pinball_diff"]
+    c_ne60 = p28["et_ncv_minus_emp60"]["pinball_diff"]
+    c_ne365 = p28["et_ncv_minus_emp365"]["pinball_diff"]
+    c_e1s = p28["et01_minus_static"]["pinball_diff"]
+    s2_lines.append(
+        f"Paired 28d block CIs ($\\Delta\\mathrm{{pb}}$): ET-NCV vs.\\ Stat / ER60 & "
+        f"vs.\\ Stat: {c_ns[0]:+.4f} [{c_ns[1]:+.4f}, {c_ns[2]:+.4f}] & "
+        f"vs.\\ ER60: {c_ne60[0]:+.4f} [{c_ne60[1]:+.4f}, {c_ne60[2]:+.4f}] \\\\"
+    )
+    s2_lines.append(
+        f"Paired 28d block CIs ($\\Delta\\mathrm{{pb}}$): NCV$-$ER365 / ET(0.01)$-$Stat & "
+        f"NCV$-$ER365: {c_ne365[0]:+.4f} [{c_ne365[1]:+.4f}, {c_ne365[2]:+.4f}] & "
+        f"ET01$-$Stat: {c_e1s[0]:+.4f} [{c_e1s[1]:+.4f}, {c_e1s[2]:+.4f}] \\\\"
     )
     s2_lines.append(r"\midrule")
     s2_lines.append(

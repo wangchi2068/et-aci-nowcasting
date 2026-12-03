@@ -55,7 +55,7 @@ def run_empirical_rolling_baseline(
     cal_end: int,
     eval_start: int,
     eval_end: int,
-    roll_win: int = 60,
+    roll_win: int | None = 60,
     window_masks: Dict[str, np.ndarray] | None = None,
     alpha: float = ALPHA_DEFAULT,
     q_min: float = Q_MIN_DEFAULT,
@@ -67,7 +67,8 @@ def run_empirical_rolling_baseline(
     Non-conformal online historical-error uncertainty baseline:
     issues the empirical (1 - alpha) quantile of trailing `roll_win` matured
     log-residuals `log(1 + y_final[t]) - log(1 + n_hat[t])` strictly over
-    t in [max(cal_start, c - H - roll_win), c - H), matching Delayed-ACI freshness.
+    t in [max(cal_start, c - H - roll_win), c - H) (or [cal_start, c - H) when
+    `roll_win is None` for an expanding window), matching Delayed-ACI freshness.
     """
     y_score = y_final if y_eval is None else y_eval
     N, T = y_final.shape
@@ -79,7 +80,7 @@ def run_empirical_rolling_baseline(
     qU = np.full((N, T), q0_U, dtype=np.float64)
     for c in range(eval_start, eval_end):
         t_hi = c - H
-        t_lo = max(cal_start, t_hi - roll_win)
+        t_lo = cal_start if roll_win is None else max(cal_start, t_hi - roll_win)
         if t_hi - t_lo >= 10:
             q_loc = np.quantile(res_all[:, t_lo:t_hi], 1.0 - alpha, axis=1)
             qU[:, c] = np.clip(np.maximum(q_loc, 0.02), q_min, q_max)

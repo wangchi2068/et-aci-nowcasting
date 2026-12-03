@@ -298,15 +298,18 @@ def build_weekly_dengue_nowcasts(
     y_ov: np.ndarray,        # (T_w,) counts >8 weeks (exact 26w tail residual)
     delay_max: int = 8,
     min_c: int = 64,
-    roll_train: int = 52,
+    train_win: int = 52,
+    w1: float = 0.7,
+    k_prior: float = 1.5,
 ) -> dict:
     """
     Strictly causal lag-1-anchored Empirical-Bayes chain-ladder (`EB-CL-weekly`) on
     weekly Puerto Rico Dengue incidence (`NobBS::denguedat`).
       - Completeness fractions F0, F1, F2 are estimated strictly from 8-week matured
-        counts `y_obs_H = cum[:, -1]` over [c - 8 - 52, c - 8) (ZERO 26w lookahead!).
+        counts `y_obs_H = cum[:, -1]` over [c - 8 - train_win, c - 8) (ZERO 26w lookahead!).
       - Anchors Poisson-Gamma shrinkage prior mean on causal lag-1 and lag-2 trajectory
-        projections `(cum[c-1, 1]/F1, cum[c-2, 2]/F2)`.
+        projections `(cum[c-1, 1]/F1, cum[c-2, 2]/F2)` with weights `(w1, 1-w1)` and
+        prior strength `k_prior`.
       - Returns `y_obs_H` for strictly causal lag-8w conformal updates and `y_final` (26w)
         solely for retrospective out-of-sample evaluation.
     """
@@ -320,16 +323,15 @@ def build_weekly_dengue_nowcasts(
 
     for c in range(min_c, T_w):
         m_end = c - H
-        m_start = max(0, m_end - roll_train)
+        m_start = max(0, m_end - train_win)
         den = y_obs_H[m_start:m_end].sum()
         F0 = float(np.clip((cum[m_start:m_end, 0].sum() + 0.5) / (den + 1.0), 0.02, 0.999))
         F1 = float(np.clip((cum[m_start:m_end, 1].sum() + 0.5) / (den + 1.0), 0.05, 0.999))
         F2 = float(np.clip((cum[m_start:m_end, 2].sum() + 0.5) / (den + 1.0), 0.10, 0.999))
         n_prev1 = max((cum[c - 1, 1] + 0.5) / F1 - 0.5, cum[c - 1, 1])
         n_prev2 = max((cum[c - 2, 2] + 0.5) / F2 - 0.5, cum[c - 2, 2])
-        prior_mu = max(0.7 * n_prev1 + 0.3 * n_prev2, 1.0)
-        k_sh = 1.5
-        N_hat[c] = max((cum[c, 0] + k_sh) / (F0 + k_sh / prior_mu), cum[c, 0])
+        prior_mu = max(w1 * n_prev1 + (1.0 - w1) * n_prev2, 1.0)
+        N_hat[c] = max((cum[c, 0] + k_prior) / (F0 + k_prior / prior_mu), cum[c, 0])
 
     return {
         "partial_cum": cum[None, :, :],  # (1, T_w, 9)
