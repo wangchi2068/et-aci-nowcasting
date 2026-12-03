@@ -35,13 +35,16 @@ PROJ_DIR = os.path.dirname(EXP_DIR)
 sys.path.insert(0, os.path.join(PROJ_DIR, "src"))
 
 from baselines import (  # noqa: E402
+    compute_backfill_detector_roc,
     run_backfill_drop_detector,
+    run_delayed_conformal_pid,
     run_empirical_rolling_baseline,
     run_static_inflation_curve,
 )
 from et_aci import (  # noqa: E402
     certification_identity,
     pinball_loss,
+    pinball_loss_raw,
     run_dtaci_conformal,
     run_nested_cv_conformal,
     run_one_sided_conformal,
@@ -144,7 +147,17 @@ def _eval_panel_run(
     nc_res = run_nested_cv_conformal(
         pc, st_obs, sh, H=H, cal_start=cal_start, cal_end=eval_start - H,
         eval_start=eval_start, eval_end=eval_end, window_masks=masks,
-        allow_negative_revisions=allow_negative_revisions, y_eval=y_score,
+        return_trajectories=True, allow_negative_revisions=allow_negative_revisions, y_eval=y_score,
+    )
+    pid01_res = run_delayed_conformal_pid(
+        st_obs, sh, H=H, cal_start=cal_start, cal_end=eval_start - H,
+        eval_start=eval_start, eval_end=eval_end, eta=0.01, ki=0.05, window_masks=masks,
+        return_trajectories=True, y_eval=y_score,
+    )
+    pid05_res = run_delayed_conformal_pid(
+        st_obs, sh, H=H, cal_start=cal_start, cal_end=eval_start - H,
+        eval_start=eval_start, eval_end=eval_end, eta=0.05, ki=0.05, window_masks=masks,
+        return_trajectories=True, y_eval=y_score,
     )
     emp_res = run_empirical_rolling_baseline(
         st_obs, sh, H=H, cal_start=cal_start, cal_end=eval_start - H,
@@ -158,19 +171,24 @@ def _eval_panel_run(
     def pack_fixed(win_key: str | None) -> dict:
         out_f = {}
         mk_act = None if win_key is None else masks[win_key][:, sl]
-        for eta in (0.02, 0.05, 0.10):
+        for eta in (0.01, 0.02, 0.05, 0.10):
             da, ea = res["Delayed-ACI"][eta], res["ET-ACI"][eta]
             sd = da["overall"] if win_key is None else da["windows"][win_key]
             se = ea["overall"] if win_key is None else ea["windows"][win_key]
             comp = summarize_unclamped_comparison(sd["cov_mean"], se["cov_mean"], sd["width_mean"], se["width_mean"])
             comp["score_delayed"] = float(sd["score_mean"])
             comp["score_et"] = float(se["score_mean"])
+            comp["score_raw_delayed"] = float(sd["score_raw_mean"])
+            comp["score_raw_et"] = float(se["score_raw_mean"])
             comp["bb"] = block_bootstrap_pair(
                 ea["cov_full"][:, sl], da["cov_full"][:, sl],
                 ea["qU_traj"][:, sl], da["qU_traj"][:, sl],
                 ea["pb_full"][:, sl], da["pb_full"][:, sl],
                 block_len=28, active_mask=mk_act,
             )
+            if win_key is None:
+                comp["diag_delayed"] = da["diag"]
+                comp["diag_et"] = ea["diag"]
             out_f[f"eta_{eta:.2f}"] = comp
 
         dd, ed = dt_res["Delayed-DtACI"], dt_res["ET-DtACI"]
@@ -179,6 +197,8 @@ def _eval_panel_run(
         dt_comp = summarize_unclamped_comparison(sdd["cov_mean"], sed["cov_mean"], sdd["width_mean"], sed["width_mean"])
         dt_comp["score_delayed"] = float(sdd["score_mean"])
         dt_comp["score_et"] = float(sed["score_mean"])
+        dt_comp["score_raw_delayed"] = float(sdd["score_raw_mean"])
+        dt_comp["score_raw_et"] = float(sed["score_raw_mean"])
         dt_comp["bb"] = block_bootstrap_pair(
             ed["cov_full"][:, sl], dd["cov_full"][:, sl],
             ed["qU_traj"][:, sl], dd["qU_traj"][:, sl],
@@ -188,16 +208,36 @@ def _eval_panel_run(
 
         st_blk = res["Static"]["overall"] if win_key is None else res["Static"]["windows"][win_key]
         er_blk = emp_res["overall"] if win_key is None else emp_res["windows"][win_key]
-        ncd_blk = nc_res["Delayed-NestedCV"]["overall"] if win_key is None else nc_res["Delayed-NestedCV"]["windows"][win_key]
-        nce_blk = nc_res["ET-NestedCV"]["overall"] if win_key is None else nc_res["ET-NestedCV"]["windows"][win_key]
+        ncd, nce = nc_res["Delayed-NestedCV"], nc_res["ET-NestedCV"]
+        ncd_blk = ncd["overall"] if win_key is None else ncd["windows"][win_key]
+        nce_blk = nce["overall"] if win_key is None else nce["windows"][win_key]
+        p01_blk = pid01_res["overall"] if win_key is None else pid01_res["windows"][win_key]
+        p05_blk = pid05_res["overall"] if win_key is None else pid05_res["windows"][win_key]
+
+        nc_bb = block_bootstrap_pair(
+            nce["cov_full"][:, sl], ncd["cov_full"][:, sl],
+            nce["qU_traj"][:, sl], ncd["qU_traj"][:, sl],
+            nce["pb_full"][:, sl], ncd["pb_full"][:, sl],
+            block_len=28, active_mask=mk_act,
+        )
+        et05_vs_pid05_bb = block_bootstrap_pair(
+            res["ET-ACI"][0.05]["cov_full"][:, sl], pid05_res["cov_full"][:, sl],
+            res["ET-ACI"][0.05]["qU_traj"][:, sl], pid05_res["qU_traj"][:, sl],
+            res["ET-ACI"][0.05]["pb_full"][:, sl], pid05_res["pb_full"][:, sl],
+            block_len=28, active_mask=mk_act,
+        )
+
         return {
-            "static": {"cov": float(st_blk["cov_mean"]), "width": float(st_blk["width_mean"]), "score": float(st_blk["score_mean"])},
-            "emp_roll": {"cov": float(er_blk["cov_mean"]), "width": float(er_blk["width_mean"]), "score": float(er_blk["score_mean"])},
+            "static": {"cov": float(st_blk["cov_mean"]), "width": float(st_blk["width_mean"]), "score": float(st_blk["score_mean"]), "score_raw": float(st_blk["score_raw_mean"])},
+            "emp_roll": {"cov": float(er_blk["cov_mean"]), "width": float(er_blk["width_mean"]), "score": float(er_blk["score_mean"]), "score_raw": float(er_blk["score_raw_mean"])},
+            "pid_001": {"cov": float(p01_blk["cov_mean"]), "width": float(p01_blk["width_mean"]), "score": float(p01_blk["score_mean"]), "score_raw": float(p01_blk["score_raw_mean"])},
+            "pid_005": {"cov": float(p05_blk["cov_mean"]), "width": float(p05_blk["width_mean"]), "score": float(p05_blk["score_mean"]), "score_raw": float(p05_blk["score_raw_mean"]), "et05_vs_pid05_bb": et05_vs_pid05_bb},
             "fixed": out_f,
             "dtaci": dt_comp,
             "nested_cv": {
-                "delayed": {"cov": float(ncd_blk["cov_mean"]), "width": float(ncd_blk["width_mean"]), "score": float(ncd_blk["score_mean"]), "eta_mean": nc_res["Delayed-NestedCV"]["selected_eta_mean"]},
-                "et": {"cov": float(nce_blk["cov_mean"]), "width": float(nce_blk["width_mean"]), "score": float(nce_blk["score_mean"]), "eta_mean": nc_res["ET-NestedCV"]["selected_eta_mean"]},
+                "delayed": {"cov": float(ncd_blk["cov_mean"]), "width": float(ncd_blk["width_mean"]), "score": float(ncd_blk["score_mean"]), "score_raw": float(ncd_blk["score_raw_mean"]), "eta_mean": ncd["selected_eta_mean"]},
+                "et": {"cov": float(nce_blk["cov_mean"]), "width": float(nce_blk["width_mean"]), "score": float(nce_blk["score_mean"]), "score_raw": float(nce_blk["score_raw_mean"]), "eta_mean": nce["selected_eta_mean"]},
+                "bb": nc_bb,
             },
             "pareto": pareto_hull_and_halfwidth(
                 _curve_points(res["Delayed-ACI"], ETA_GRID, win_key),
@@ -229,6 +269,9 @@ def _eval_panel_run(
             "cov": float(dt_res["ET-DtACI"]["windows"]["winter_waves"]["cov_mean"]),
             "width": float(dt_res["ET-DtACI"]["windows"]["winter_waves"]["width_mean"]),
         },
+        "S_nested_delayed_winter": entry["S_winter"]["nested_cv"]["delayed"],
+        "S_nested_et_winter": entry["S_winter"]["nested_cv"]["et"],
+        "S_pid05_winter": entry["S_winter"]["pid_005"],
     }
 
     if ot is not None and oh is not None:
@@ -374,6 +417,95 @@ def run_suite1_rki_continuous(rki: dict) -> dict:
     }
     out["runs"]["National_DE__B5-NPE"] = entry_b5
     out["plot_curves"]["National_DE__B5-NPE"] = pcurve_b5
+
+    # Real RKI epidemiological surge & holiday episode audit on 16-State CL-7d (calendar-defined)
+    b16 = build_7d_nowcasts(rki["states_00plus"], np.zeros((16, T)), dow, "CL-7d", min_c=cal_start, delay_max=DELAY_MAX)
+    r16_ep = run_one_sided_conformal(
+        b16["partial_cum"], b16["S_obs_H"], b16["S_hat"], H=DELAY_MAX,
+        cal_start=cal_start, cal_end=eval_start - DELAY_MAX, eval_start=eval_start, eval_end=eval_end,
+        etas=(0.01, 0.05), return_trajectories=True,
+    )
+    nc16_ep = run_nested_cv_conformal(
+        b16["partial_cum"], b16["S_obs_H"], b16["S_hat"], H=DELAY_MAX,
+        cal_start=cal_start, cal_end=eval_start - DELAY_MAX, eval_start=eval_start, eval_end=eval_end,
+        return_trajectories=True,
+    )
+    er16_ep = run_empirical_rolling_baseline(
+        b16["S_obs_H"], b16["S_hat"], H=DELAY_MAX, cal_start=cal_start, cal_end=eval_start - DELAY_MAX,
+        eval_start=eval_start, eval_end=eval_end, roll_win=60, return_trajectories=True,
+    )
+    pid16_ep = run_delayed_conformal_pid(
+        b16["S_obs_H"], b16["S_hat"], H=DELAY_MAX, cal_start=cal_start, cal_end=eval_start - DELAY_MAX,
+        eval_start=eval_start, eval_end=eval_end, eta=0.05, ki=0.05, return_trajectories=True,
+    )
+
+    ep_defs = [
+        ("nov_dec_2021_delta_omicron", "Delta/Omicron surge (Nov--Dec 2021)", "2021-11-01", "2021-12-31"),
+        ("sep_oct_2022_autumn", "Autumn surge (15 Sep--31 Oct 2022)", "2022-09-15", "2022-10-31"),
+        ("nov_dec_2023_winter", "Winter surge (Nov--Dec 2023)", "2023-11-01", "2023-12-31"),
+        ("dec20_jan10_holidays", "Year-end holidays (20 Dec--10 Jan, all yrs)", None, None),
+    ]
+    real_episodes = {}
+    for ek, elbl, d0, d1 in ep_defs:
+        if d0 is None:
+            m_d = np.array([((dates[c][5:] >= "12-20") or (dates[c][5:] <= "01-10")) and (eval_start <= c < eval_end) for c in range(T)])
+        else:
+            m_d = np.array([(d0 <= dates[c] <= d1) and (eval_start <= c < eval_end) for c in range(T)])
+        mm = np.broadcast_to(m_d[None, :], (16, T))
+
+        def _ep_stat(u_tr: np.ndarray, q_tr: np.ndarray) -> dict:
+            cov_b = (b16["S_obs_H"][mm] <= u_tr[mm])
+            return {
+                "cov": float(cov_b.mean()),
+                "misses": int((~cov_b).sum()),
+                "n_obs": int(mm.sum()),
+                "width": float(q_tr[mm].mean()),
+                "score": float(pinball_loss(b16["S_obs_H"][mm], u_tr[mm]).mean()),
+            }
+
+        real_episodes[ek] = {
+            "label": elbl,
+            "n_days": int(m_d.sum()),
+            "static": _ep_stat(r16_ep["Static"]["U_traj"], np.full((16, T), r16_ep["q0_U"])),
+            "emp_roll": _ep_stat(er16_ep["U_traj"], er16_ep["qU_traj"]),
+            "del_01": _ep_stat(r16_ep["Delayed-ACI"][0.01]["U_traj"], r16_ep["Delayed-ACI"][0.01]["qU_traj"]),
+            "et_01": _ep_stat(r16_ep["ET-ACI"][0.01]["U_traj"], r16_ep["ET-ACI"][0.01]["qU_traj"]),
+            "del_05": _ep_stat(r16_ep["Delayed-ACI"][0.05]["U_traj"], r16_ep["Delayed-ACI"][0.05]["qU_traj"]),
+            "et_05": _ep_stat(r16_ep["ET-ACI"][0.05]["U_traj"], r16_ep["ET-ACI"][0.05]["qU_traj"]),
+            "pid_05": _ep_stat(pid16_ep["U_traj"], pid16_ep["qU_traj"]),
+            "del_ncv": _ep_stat(nc16_ep["Delayed-NestedCV"]["U_traj"], nc16_ep["Delayed-NestedCV"]["qU_traj"]),
+            "et_ncv": _ep_stat(nc16_ep["ET-NestedCV"]["U_traj"], nc16_ep["ET-NestedCV"]["qU_traj"]),
+        }
+    out["real_episodes"] = real_episodes
+
+    # Ablations on 16-State CL-7d: (a) Lag-0-only trigger vs full-lag ET-ACI, (b) DtACI lr_w sensitivity
+    w16 = define_rki_winter_waves(dates, 16, eval_start, eval_end)
+    r_lag0 = run_one_sided_conformal(
+        b16["partial_cum"], b16["S_obs_H"], b16["S_hat"], H=DELAY_MAX,
+        cal_start=cal_start, cal_end=eval_start - DELAY_MAX, eval_start=eval_start, eval_end=eval_end,
+        etas=(0.05,), window_masks={"winter_waves": w16}, max_trigger_lag=0,
+    )
+    dt_lr_grid = {}
+    for lrw in (2.0, 10.0, 30.0):
+        dt_g = run_dtaci_conformal(
+            b16["partial_cum"], b16["S_obs_H"], b16["S_hat"], H=DELAY_MAX,
+            cal_start=cal_start, cal_end=eval_start - DELAY_MAX, eval_start=eval_start, eval_end=eval_end,
+            window_masks={"winter_waves": w16}, lr_w=lrw,
+        )
+        dt_lr_grid[f"lr_{int(lrw)}"] = {
+            "lr_w": float(lrw),
+            "delayed_ov": dt_g["Delayed-DtACI"]["overall"],
+            "et_ov": dt_g["ET-DtACI"]["overall"],
+            "delayed_win": dt_g["Delayed-DtACI"]["windows"]["winter_waves"],
+            "et_win": dt_g["ET-DtACI"]["windows"]["winter_waves"],
+            "weights_delayed": dt_g["Delayed-DtACI"]["final_weights_mean"],
+            "weights_et": dt_g["ET-DtACI"]["final_weights_mean"],
+        }
+    out["ablations_16st"] = {
+        "lag0_only_eta05_ov": r_lag0["ET-ACI"][0.05]["overall"],
+        "lag0_only_eta05_win": r_lag0["ET-ACI"][0.05]["windows"]["winter_waves"],
+        "dtaci_lr_sensitivity": dt_lr_grid,
+    }
     return out
 
 
@@ -408,8 +540,55 @@ def run_suite2_external_and_robustness(rki: dict, raw: dict, den: dict) -> dict:
     )
     nc_den = run_nested_cv_conformal(
         pc_d, y8_d, nh_d, H=8, cal_start=64, cal_end=ev_st_d - 8,
-        eval_start=ev_st_d, eval_end=ev_ed_d, window_masks={"high_season": hi_mask}, y_eval=yf26_d,
+        eval_start=ev_st_d, eval_end=ev_ed_d, window_masks={"high_season": hi_mask},
+        return_trajectories=True, y_eval=yf26_d,
     )
+    pid_den = run_delayed_conformal_pid(
+        y8_d, nh_d, H=8, cal_start=64, cal_end=ev_st_d - 8,
+        eval_start=ev_st_d, eval_end=ev_ed_d, eta=0.05, ki=0.10,
+        window_masks={"high_season": hi_mask}, return_trajectories=True, y_eval=yf26_d,
+    )
+
+    # Dengue EB-CL-weekly hyperparameter sensitivity grid
+    den_hp_sens = {}
+    for w1, k_pr, t_w, hkey in [
+        (0.5, 1.5, 52, "w050_k15_t52"),
+        (0.7, 0.5, 52, "w070_k05_t52"),
+        (0.7, 1.5, 52, "w070_k15_t52_main"),
+        (0.7, 3.0, 52, "w070_k30_t52"),
+        (0.7, 1.5, 36, "w070_k15_t36"),
+        (0.7, 1.5, 78, "w070_k15_t78"),
+    ]:
+        # Recompute EB-CL causally with custom weights / prior k / train_win
+        w_inc = den["weekly_inc"]
+        Tw_h, Dp1_h = w_inc.shape
+        H_h = Dp1_h - 1
+        y_cum_h = np.cumsum(w_inc, axis=1)
+        y_obs8_h = y_cum_h[:, -1].copy()
+        y_fin_h = y_obs8_h + den["y_ov"]
+        nh_h = y_cum_h[:, 0].copy()
+        for cc in range(t_w + H_h, Tw_h):
+            t0_w = max(0, cc - t_w - H_h)
+            t1_w = cc - H_h
+            mat_w = np.maximum(y_obs8_h[t0_w:t1_w], 0.0).sum()
+            F0_h = float(np.clip(y_cum_h[t0_w:t1_w, 0].sum() / max(mat_w, 1.0), 0.015, 0.99))
+            F1_h = float(np.clip(y_cum_h[t0_w:t1_w, 1].sum() / max(mat_w, 1.0), 0.05, 0.99))
+            F2_h = float(np.clip(y_cum_h[t0_w:t1_w, 2].sum() / max(mat_w, 1.0), 0.10, 0.99))
+            n1_h = y_cum_h[cc - 1, 1] / F1_h
+            n2_h = y_cum_h[cc - 2, 2] / F2_h
+            mu_c_h = max(w1 * n1_h + (1.0 - w1) * n2_h, 1.0)
+            nh_h[cc] = max((y_cum_h[cc, 0] + k_pr) / (F0_h + k_pr / mu_c_h), y_cum_h[cc, 0])
+        pc_h = y_cum_h[None, :, :]
+        r_h = run_one_sided_conformal(pc_h, y_obs8_h[None, :], nh_h[None, :], H=8, cal_start=64, cal_end=ev_st_d - 8, eval_start=ev_st_d, eval_end=ev_ed_d, etas=(0.05,), window_masks={"high_season": hi_mask}, y_eval=y_fin_h[None, :])
+        dt_h = run_dtaci_conformal(pc_h, y_obs8_h[None, :], nh_h[None, :], H=8, cal_start=64, cal_end=ev_st_d - 8, eval_start=ev_st_d, eval_end=ev_ed_d, window_masks={"high_season": hi_mask}, y_eval=y_fin_h[None, :])
+        den_hp_sens[hkey] = {
+            "static_ov": r_h["Static"]["overall"]["cov_mean"],
+            "static_hi": r_h["Static"]["windows"]["high_season"]["cov_mean"],
+            "et05_ov": {"cov": r_h["ET-ACI"][0.05]["overall"]["cov_mean"], "pb": r_h["ET-ACI"][0.05]["overall"]["score_mean"]},
+            "et05_hi": {"cov": r_h["ET-ACI"][0.05]["windows"]["high_season"]["cov_mean"], "pb": r_h["ET-ACI"][0.05]["windows"]["high_season"]["score_mean"]},
+            "dtaci_et_ov": {"cov": dt_h["ET-DtACI"]["overall"]["cov_mean"], "pb": dt_h["ET-DtACI"]["overall"]["score_mean"]},
+            "dtaci_et_hi": {"cov": dt_h["ET-DtACI"]["windows"]["high_season"]["cov_mean"], "pb": dt_h["ET-DtACI"]["windows"]["high_season"]["score_mean"]},
+        }
 
     def pack_den(wk: str | None) -> dict:
         mk_act = None if wk is None else hi_mask[:, sl_d]
@@ -421,6 +600,8 @@ def run_suite2_external_and_robustness(rki: dict, raw: dict, den: dict) -> dict:
             c = summarize_unclamped_comparison(sd["cov_mean"], se["cov_mean"], sd["width_mean"], se["width_mean"])
             c["score_delayed"] = float(sd["score_mean"])
             c["score_et"] = float(se["score_mean"])
+            c["score_raw_delayed"] = float(sd["score_raw_mean"])
+            c["score_raw_et"] = float(se["score_raw_mean"])
             c["bb"] = block_bootstrap_pair(
                 ea["cov_full"][:, sl_d], da["cov_full"][:, sl_d],
                 ea["qU_traj"][:, sl_d], da["qU_traj"][:, sl_d],
@@ -434,6 +615,8 @@ def run_suite2_external_and_robustness(rki: dict, raw: dict, den: dict) -> dict:
         dtc = summarize_unclamped_comparison(sdd["cov_mean"], sed["cov_mean"], sdd["width_mean"], sed["width_mean"])
         dtc["score_delayed"] = float(sdd["score_mean"])
         dtc["score_et"] = float(sed["score_mean"])
+        dtc["score_raw_delayed"] = float(sdd["score_raw_mean"])
+        dtc["score_raw_et"] = float(sed["score_raw_mean"])
         dtc["bb"] = block_bootstrap_pair(
             ed["cov_full"][:, sl_d], dd["cov_full"][:, sl_d],
             ed["qU_traj"][:, sl_d], dd["qU_traj"][:, sl_d],
@@ -442,12 +625,17 @@ def run_suite2_external_and_robustness(rki: dict, raw: dict, den: dict) -> dict:
         )
         stb = r_den["Static"]["overall"] if wk is None else r_den["Static"]["windows"][wk]
         erb = er_den["overall"] if wk is None else er_den["windows"][wk]
+        pdb = pid_den["overall"] if wk is None else pid_den["windows"][wk]
+        ncd_b = nc_den["Delayed-NestedCV"]["overall"] if wk is None else nc_den["Delayed-NestedCV"]["windows"][wk]
+        nce_b = nc_den["ET-NestedCV"]["overall"] if wk is None else nc_den["ET-NestedCV"]["windows"][wk]
         return {
-            "static": {"cov": float(stb["cov_mean"]), "width": float(stb["width_mean"]), "score": float(stb["score_mean"])},
-            "emp_roll": {"cov": float(erb["cov_mean"]), "width": float(erb["width_mean"]), "score": float(erb["score_mean"])},
+            "static": {"cov": float(stb["cov_mean"]), "width": float(stb["width_mean"]), "score": float(stb["score_mean"]), "score_raw": float(stb["score_raw_mean"])},
+            "emp_roll": {"cov": float(erb["cov_mean"]), "width": float(erb["width_mean"]), "score": float(erb["score_mean"]), "score_raw": float(erb["score_raw_mean"])},
+            "pid_005": {"cov": float(pdb["cov_mean"]), "width": float(pdb["width_mean"]), "score": float(pdb["score_mean"]), "score_raw": float(pdb["score_raw_mean"])},
             "fixed": out_f,
             "dtaci": dtc,
-            "nested_cv_et": nc_den["ET-NestedCV"]["overall"] if wk is None else nc_den["ET-NestedCV"]["windows"][wk],
+            "nested_cv_delayed": {"cov": float(ncd_b["cov_mean"]), "width": float(ncd_b["width_mean"]), "score": float(ncd_b["score_mean"])},
+            "nested_cv_et": {"cov": float(nce_b["cov_mean"]), "width": float(nce_b["width_mean"]), "score": float(nce_b["score_mean"])},
         }
 
     dengue_out = {
@@ -455,6 +643,7 @@ def run_suite2_external_and_robustness(rki: dict, raw: dict, den: dict) -> dict:
         "n_high_season_weeks": int(hi_mask.sum()),
         "overall": pack_den(None),
         "high_season": pack_den("high_season"),
+        "ebcl_hyperparam_sensitivity": den_hp_sens,
         "plot_hi": {
             "static": r_den["Static"]["windows"]["high_season"],
             "emp_roll": er_den["windows"]["high_season"],
@@ -466,15 +655,65 @@ def run_suite2_external_and_robustness(rki: dict, raw: dict, den: dict) -> dict:
         },
     }
 
-    # B. Raw Un-Preprocessed RKI (D=21, 16 States CL-7d, exact signed increments) + Heavy 5% Downward-Revision Stress Test
+    # B. Raw Un-Preprocessed RKI across ALL 6 D=21 panels + Raw D=40 + Clean-vs-Raw trigger diff + Heavy Stress Test
     T = raw["de_00plus"].shape[0]
     cal_start, eval_start, eval_end = 40, 180, T - DELAY_MAX
     w_win21 = define_rki_winter_waves(raw["dates"], 16, eval_start, eval_end)
+    raw_all_panels = {}
+    for lgroup, sub_m in [
+        ("National_DE", raw["de_00plus"][None, :, :]),
+        ("All_16_States", raw["states_00plus"]),
+        ("DE_6_Age_Strata", raw["de_ages"]),
+    ]:
+        n_l = sub_m.shape[0]
+        w_m = define_rki_winter_waves(raw["dates"], n_l, eval_start, eval_end)
+        for mtype in ("CL-7d", "B1-CL-7d"):
+            br = build_7d_nowcasts(sub_m, np.zeros((n_l, T)), raw["dow"], mtype, min_c=cal_start, delay_max=DELAY_MAX)
+            rr = run_one_sided_conformal(br["partial_cum"], br["S_obs_H"], br["S_hat"], H=21, cal_start=cal_start, cal_end=eval_start - 21, eval_start=eval_start, eval_end=eval_end, etas=(0.01, 0.05, 0.10), window_masks={"winter_waves": w_m}, allow_negative_revisions=True, reconcile_false_triggers=True)
+            dtr = run_dtaci_conformal(br["partial_cum"], br["S_obs_H"], br["S_hat"], H=21, cal_start=cal_start, cal_end=eval_start - 21, eval_start=eval_start, eval_end=eval_end, window_masks={"winter_waves": w_m}, allow_negative_revisions=True, reconcile_false_triggers=True)
+            err_b = run_empirical_rolling_baseline(br["S_obs_H"], br["S_hat"], H=21, cal_start=cal_start, cal_end=eval_start - 21, eval_start=eval_start, eval_end=eval_end, roll_win=60, window_masks={"winter_waves": w_m})
+            raw_all_panels[f"{lgroup}__{mtype}"] = {
+                "frac_neg_cells": float((sub_m < 0).mean()),
+                "static_overall": rr["Static"]["overall"],
+                "static_winter": rr["Static"]["windows"]["winter_waves"],
+                "emp_roll_overall": err_b["overall"],
+                "emp_roll_winter": err_b["windows"]["winter_waves"],
+                "eta05_delayed_ov": rr["Delayed-ACI"][0.05]["overall"],
+                "eta05_et_ov": rr["ET-ACI"][0.05]["overall"],
+                "eta05_delayed_win": rr["Delayed-ACI"][0.05]["windows"]["winter_waves"],
+                "eta05_et_win": rr["ET-ACI"][0.05]["windows"]["winter_waves"],
+                "eta05_diag": rr["ET-ACI"][0.05]["diag"],
+                "eta10_diag": rr["ET-ACI"][0.10]["diag"],
+                "dtaci_ov": {"delayed": dtr["Delayed-DtACI"]["overall"], "et": dtr["ET-DtACI"]["overall"]},
+                "dtaci_win": {"delayed": dtr["Delayed-DtACI"]["windows"]["winter_waves"], "et": dtr["ET-DtACI"]["windows"]["winter_waves"]},
+            }
+
     b_raw = build_7d_nowcasts(raw["states_00plus"], np.zeros((16, T)), raw["dow"], "CL-7d", min_c=cal_start, delay_max=DELAY_MAX)
     res_raw_rec = run_one_sided_conformal(b_raw["partial_cum"], b_raw["S_obs_H"], b_raw["S_hat"], H=21, cal_start=cal_start, cal_end=eval_start - 21, eval_start=eval_start, eval_end=eval_end, etas=ETA_GRID, window_masks={"winter_waves": w_win21}, allow_negative_revisions=True, reconcile_false_triggers=True)
     res_raw_unrec = run_one_sided_conformal(b_raw["partial_cum"], b_raw["S_obs_H"], b_raw["S_hat"], H=21, cal_start=cal_start, cal_end=eval_start - 21, eval_start=eval_start, eval_end=eval_end, etas=(0.05, 0.10), window_masks={"winter_waves": w_win21}, allow_negative_revisions=True, reconcile_false_triggers=False)
     dt_raw = run_dtaci_conformal(b_raw["partial_cum"], b_raw["S_obs_H"], b_raw["S_hat"], H=21, cal_start=cal_start, cal_end=eval_start - 21, eval_start=eval_start, eval_end=eval_end, window_masks={"winter_waves": w_win21}, allow_negative_revisions=True, reconcile_false_triggers=True)
     er_raw = run_empirical_rolling_baseline(b_raw["S_obs_H"], b_raw["S_hat"], H=21, cal_start=cal_start, cal_end=eval_start - 21, eval_start=eval_start, eval_end=eval_end, roll_win=60, window_masks={"winter_waves": w_win21})
+
+    # Clean vs Raw trigger-day parity & D=40 Raw RKI
+    b_clean16 = build_7d_nowcasts(rki["states_00plus"], np.zeros((16, T)), rki["dow"], "CL-7d", min_c=cal_start, delay_max=DELAY_MAX)
+    r_clean16 = run_one_sided_conformal(b_clean16["partial_cum"], b_clean16["S_obs_H"], b_clean16["S_hat"], H=21, cal_start=cal_start, cal_end=eval_start - 21, eval_start=eval_start, eval_end=eval_end, etas=(0.05,))
+    tau_c16 = r_clean16["ET-ACI"][0.05]["tauU"][:, eval_start:eval_end]
+    tau_r16 = res_raw_rec["ET-ACI"][0.05]["tauU"][:, eval_start:eval_end]
+    both_early_cr = (tau_c16 < 21) & (tau_r16 < 21)
+    clean_vs_raw_parity = {
+        "exact_tau_match_rate": float((tau_c16 == tau_r16).mean()),
+        "n_early_clean": int((tau_c16 < 21).sum()),
+        "n_early_raw": int((tau_r16 < 21).sum()),
+        "mean_tau_raw_minus_clean_days": float((tau_r16[both_early_cr] - tau_c16[both_early_cr]).mean()),
+    }
+
+    T40_raw = raw["states_d40"].shape[1]
+    ev_end_40_raw = T40_raw - 40
+    w_win40_raw = define_rki_winter_waves(raw["dates_d40"], 16, eval_start, ev_end_40_raw)
+    b40_raw = build_7d_nowcasts(raw["states_d40"], np.zeros((16, T40_raw)), raw["dow_d40"], "CL-7d", min_c=55, delay_max=40)
+    r40_raw = run_one_sided_conformal(b40_raw["partial_cum"], b40_raw["S_obs_H"], b40_raw["S_hat"], H=40, cal_start=55, cal_end=eval_start - 40, eval_start=eval_start, eval_end=ev_end_40_raw, etas=(0.01, 0.05), window_masks={"winter_waves": w_win40_raw}, allow_negative_revisions=True, reconcile_false_triggers=True)
+    dt40_raw = run_dtaci_conformal(b40_raw["partial_cum"], b40_raw["S_obs_H"], b40_raw["S_hat"], H=40, cal_start=55, cal_end=eval_start - 40, eval_start=eval_start, eval_end=ev_end_40_raw, window_masks={"winter_waves": w_win40_raw}, allow_negative_revisions=True, reconcile_false_triggers=True)
+    er40_raw = run_empirical_rolling_baseline(b40_raw["S_obs_H"], b40_raw["S_hat"], H=40, cal_start=55, cal_end=eval_start - 40, eval_start=eval_start, eval_end=ev_end_40_raw, roll_win=60, window_masks={"winter_waves": w_win40_raw})
 
     # Synthetic heavy downward-revision stress test: 35% of rows receive +18% spike at lag d=2 removed at d=10
     rng_neg = np.random.default_rng(20261203)
@@ -489,6 +728,21 @@ def run_suite2_external_and_robustness(rki: dict, raw: dict, den: dict) -> dict:
 
     raw_out = {
         "frac_neg_cells": float((raw["states_00plus"] < 0).mean()),
+        "clean_vs_raw_trigger_parity": clean_vs_raw_parity,
+        "all_panels": raw_all_panels,
+        "d40_raw_16states": {
+            "static_ov": r40_raw["Static"]["overall"],
+            "static_win": r40_raw["Static"]["windows"]["winter_waves"],
+            "emp_roll_ov": er40_raw["overall"],
+            "emp_roll_win": er40_raw["windows"]["winter_waves"],
+            "eta05_delayed_ov": r40_raw["Delayed-ACI"][0.05]["overall"],
+            "eta05_et_ov": r40_raw["ET-ACI"][0.05]["overall"],
+            "eta05_delayed_win": r40_raw["Delayed-ACI"][0.05]["windows"]["winter_waves"],
+            "eta05_et_win": r40_raw["ET-ACI"][0.05]["windows"]["winter_waves"],
+            "eta05_diag": r40_raw["ET-ACI"][0.05]["diag"],
+            "dtaci_ov": {"delayed": dt40_raw["Delayed-DtACI"]["overall"], "et": dt40_raw["ET-DtACI"]["overall"]},
+            "dtaci_win": {"delayed": dt40_raw["Delayed-DtACI"]["windows"]["winter_waves"], "et": dt40_raw["ET-DtACI"]["windows"]["winter_waves"]},
+        },
         "static_overall": res_raw_rec["Static"]["overall"],
         "static_winter": res_raw_rec["Static"]["windows"]["winter_waves"],
         "emp_roll_overall": er_raw["overall"],
@@ -520,7 +774,7 @@ def run_suite2_external_and_robustness(rki: dict, raw: dict, den: dict) -> dict:
         },
     }
 
-    # C. Long-Horizon D=40 (with Static+c curve & q0_U floor disclosure) + D=21 vs 80+d truth
+    # C. Long-Horizon D=40 (with Static+c curve & q0_U floor disclosure) + D=21 vs NaN-free 80+d finalized truth
     T40 = rki["states_d40"].shape[1]
     ev_end_40 = T40 - 40
     w_win40 = define_rki_winter_waves(rki["dates_d40"], 16, eval_start, ev_end_40)
@@ -530,22 +784,69 @@ def run_suite2_external_and_robustness(rki: dict, raw: dict, den: dict) -> dict:
     er40 = run_empirical_rolling_baseline(b40["S_obs_H"], b40["S_hat"], H=40, cal_start=55, cal_end=eval_start - 40, eval_start=eval_start, eval_end=ev_end_40, roll_win=60, window_masks={"winter_waves": w_win40})
     si40 = run_static_inflation_curve(b40["S_obs_H"], b40["S_hat"], r40["q0_U"], eval_start, ev_end_40, window_masks={"winter_waves": w_win40})
 
-    b21 = build_7d_nowcasts(rki["states_00plus"], np.zeros((16, T)), rki["dow"], "CL-7d", min_c=40, delay_max=21)
-    r21 = run_one_sided_conformal(b21["partial_cum"], b21["S_obs_H"], b21["S_hat"], H=21, cal_start=40, cal_end=eval_start - 21, eval_start=eval_start, eval_end=eval_end, etas=(0.05, 0.10), window_masks={"winter_waves": w_win21}, return_trajectories=True)
+    # Fix M2: restrict 80+d finalized scoring strictly to NaN-free valid days
+    valid_80p = ~np.isnan(rki["states_final_80plus"]).any(axis=0)
+    last_valid_80p = int(np.where(valid_80p)[0][-1])
+    ev_end_80p = min(eval_end, last_valid_80p + 1)
+    assert not np.isnan(rki["states_final_80plus"][:, :ev_end_80p]).any(), "NaNs leaked into 80+d evaluation window"
     S_true_80p = np.zeros((16, T), dtype=np.float64)
-    for c in range(6, T):
+    for c in range(6, ev_end_80p):
         S_true_80p[:, c] = rki["states_final_80plus"][:, c - 6 : c + 1].sum(axis=1)
-    sl21 = slice(eval_start, eval_end)
-    vs_80p = {}
-    for eta in (0.05, 0.10):
+    assert not np.isnan(S_true_80p[:, eval_start:ev_end_80p]).any()
+
+    b21 = b_clean16
+    r21 = run_one_sided_conformal(b21["partial_cum"], b21["S_obs_H"], b21["S_hat"], H=21, cal_start=40, cal_end=eval_start - 21, eval_start=eval_start, eval_end=eval_end, etas=(0.01, 0.05, 0.10), window_masks={"winter_waves": w_win21}, return_trajectories=True)
+    dt21 = run_dtaci_conformal(b21["partial_cum"], b21["S_obs_H"], b21["S_hat"], H=21, cal_start=40, cal_end=eval_start - 21, eval_start=eval_start, eval_end=eval_end, window_masks={"winter_waves": w_win21}, return_trajectories=True)
+    er21 = run_empirical_rolling_baseline(b21["S_obs_H"], b21["S_hat"], H=21, cal_start=40, cal_end=eval_start - 21, eval_start=eval_start, eval_end=eval_end, roll_win=60, window_masks={"winter_waves": w_win21}, return_trajectories=True)
+    nc21 = run_nested_cv_conformal(b21["partial_cum"], b21["S_obs_H"], b21["S_hat"], H=21, cal_start=40, cal_end=eval_start - 21, eval_start=eval_start, eval_end=eval_end, window_masks={"winter_waves": w_win21}, return_trajectories=True)
+
+    sl80 = slice(eval_start, ev_end_80p)
+    w_win80 = w_win21[:, sl80]
+
+    def _score_80p_method(u_tr: np.ndarray, q_tr: np.ndarray) -> dict:
+        c80_ov = (S_true_80p[:, sl80] <= u_tr[:, sl80])
+        p80_ov = pinball_loss(S_true_80p[:, sl80], u_tr[:, sl80])
+        c80_wn = c80_ov[w_win80]
+        p80_wn = p80_ov[w_win80]
+        w_ov = q_tr[:, sl80]
+        w_wn = w_ov[w_win80]
+        return {
+            "overall": {"cov": float(c80_ov.mean()), "width": float(w_ov.mean()), "score": float(p80_ov.mean())},
+            "winter": {"cov": float(c80_wn.mean()), "width": float(w_wn.mean()), "score": float(p80_wn.mean())},
+        }
+
+    vs_80p = {
+        "n_valid_days": int(ev_end_80p - eval_start),
+        "last_valid_date": str(rki["dates"][ev_end_80p - 1]),
+        "n_winter_valid_days": int(w_win80[0].sum()),
+        "static": _score_80p_method(r21["Static"]["U_traj"], r21["Static"]["qU_traj"]),
+        "emp_roll": _score_80p_method(er21["U_traj"], er21["qU_traj"]),
+        "delayed_01": _score_80p_method(r21["Delayed-ACI"][0.01]["U_traj"], r21["Delayed-ACI"][0.01]["qU_traj"]),
+        "et_01": _score_80p_method(r21["ET-ACI"][0.01]["U_traj"], r21["ET-ACI"][0.01]["qU_traj"]),
+        "delayed_05": _score_80p_method(r21["Delayed-ACI"][0.05]["U_traj"], r21["Delayed-ACI"][0.05]["qU_traj"]),
+        "et_05": _score_80p_method(r21["ET-ACI"][0.05]["U_traj"], r21["ET-ACI"][0.05]["qU_traj"]),
+        "delayed_ncv": _score_80p_method(nc21["Delayed-NestedCV"]["U_traj"], nc21["Delayed-NestedCV"]["qU_traj"]),
+        "et_ncv": _score_80p_method(nc21["ET-NestedCV"]["U_traj"], nc21["ET-NestedCV"]["qU_traj"]),
+        "delayed_dtaci": _score_80p_method(dt21["Delayed-DtACI"]["U_traj"], dt21["Delayed-DtACI"]["qU_traj"]),
+        "et_dtaci": _score_80p_method(dt21["ET-DtACI"]["U_traj"], dt21["ET-DtACI"]["qU_traj"]),
+    }
+    for eta in (0.01, 0.05, 0.10):
         u_d = r21["Delayed-ACI"][eta]["U_traj"]
         u_e = r21["ET-ACI"][eta]["U_traj"]
+        cov_d_ov = (S_true_80p[:, sl80] <= u_d[:, sl80]).astype(np.float64)
+        cov_e_ov = (S_true_80p[:, sl80] <= u_e[:, sl80]).astype(np.float64)
+        pb_d_ov = pinball_loss(S_true_80p[:, sl80], u_d[:, sl80])
+        pb_e_ov = pinball_loss(S_true_80p[:, sl80], u_e[:, sl80])
         vs_80p[f"eta_{eta:.2f}"] = {
-            "cov_overall_delayed_vs_80p": float((S_true_80p[:, sl21] <= u_d[:, sl21]).mean()),
-            "cov_overall_et_vs_80p": float((S_true_80p[:, sl21] <= u_e[:, sl21]).mean()),
-            "cov_winter_delayed_vs_80p": float((S_true_80p[w_win21] <= u_d[w_win21]).mean()),
-            "cov_winter_et_vs_80p": float((S_true_80p[w_win21] <= u_e[w_win21]).mean()),
-            "cov_overall_et_vs_21d": float(r21["ET-ACI"][eta]["overall"]["cov_mean"]),
+            "cov_overall_delayed_vs_80p": float(cov_d_ov.mean()),
+            "cov_overall_et_vs_80p": float(cov_e_ov.mean()),
+            "cov_winter_delayed_vs_80p": float(cov_d_ov[w_win80].mean()),
+            "cov_winter_et_vs_80p": float(cov_e_ov[w_win80].mean()),
+            "pb_overall_delayed_vs_80p": float(pb_d_ov.mean()),
+            "pb_overall_et_vs_80p": float(pb_e_ov.mean()),
+            "pb_winter_delayed_vs_80p": float(pb_d_ov[w_win80].mean()),
+            "pb_winter_et_vs_80p": float(pb_e_ov[w_win80].mean()),
+            "cov_overall_et_vs_21d": float((b21["S_obs_H"][:, sl80] <= u_e[:, sl80]).mean()),
         }
 
     d40_out = {
@@ -595,12 +896,14 @@ def run_suite3_dichotomy(rki: dict) -> dict:
         ("step5", "Shift: +5d Step"),
         ("drift4", "Shift: +4d Smooth Drift"),
         ("step3_freeze5", "Mixed: +3d Step + 5d Freeze"),
+        ("freeze5_pure", r"Withholding: 5d Freeze (100\%, $r=0$)"),
         ("freeze5", r"Withholding: 5d Freeze (85\%)"),
         ("freeze7", r"Withholding: 7d Freeze (85\%)"),
     ]
 
     rki_iso, rki_cont = {}, {}
     backfill_rates = {}
+    yin_store = {}
 
     for skind, label in rki_shocks:
         for do_cont, target_dict in [(False, rki_iso), (True, rki_cont)]:
@@ -611,7 +914,8 @@ def run_suite3_dichotomy(rki: dict) -> dict:
                 sub_m = mats_all[:, ep_s - L_PRE : ep_s + 84 + DELAY_MAX, :]
                 sub_dow = dow_all[ep_s - L_PRE : ep_s + 84 + DELAY_MAX]
                 Y_inc, y_ov = inject_shock(sub_m, t_shock, skind)
-                fr_at = (t_shock if (not do_cont and skind != "none") else None)
+                # Unified freeze_at=t_shock across ALL isolated rows (including null) for exact comparator symmetry
+                fr_at = (t_shock if not do_cont else None)
                 b = build_7d_nowcasts(Y_inc, y_ov, sub_dow, "CL-7d", freeze_at=fr_at, min_c=cal_start)
                 pc_l.append(b["partial_cum"])
                 sobs_l.append(b["S_obs_H"])
@@ -672,6 +976,7 @@ def run_suite3_dichotomy(rki: dict) -> dict:
 
             if not do_cont:
                 Y_cat = np.concatenate(yin_l, axis=0)
+                yin_store[skind] = Y_cat
                 fl = run_backfill_drop_detector(Y_cat, eval_start=t_shock, eval_end=t_shock + 14)
                 backfill_rates[skind] = {
                     "day2": float(fl[:, t_shock + 2].mean()),
@@ -743,6 +1048,23 @@ def run_suite3_dichotomy(rki: dict) -> dict:
             "curve_14d_et": _curve_points(res["ET-ACI"], ETA_GRID, "win_14d"),
         }
 
+    # Out-of-sample split ROC evaluation for cross-lag backfill drop detector (train/threshold on first 5 dates, test on last 5 dates)
+    def _split_half(arr: np.ndarray, first_half: bool) -> np.ndarray:
+        return arr[:80] if first_half else arr[80:]
+
+    roc_dev = compute_backfill_detector_roc(
+        [_split_half(yin_store["freeze5_pure"], True), _split_half(yin_store["freeze5"], True)],
+        [_split_half(yin_store["step3"], True), _split_half(yin_store["drift4"], True), _split_half(yin_store["none"], True)],
+        t_shock=t_shock,
+    )
+    roc_holdout = compute_backfill_detector_roc(
+        [_split_half(yin_store["freeze5_pure"], False), _split_half(yin_store["freeze5"], False)],
+        [_split_half(yin_store["step3"], False), _split_half(yin_store["drift4"], False), _split_half(yin_store["none"], False)],
+        t_shock=t_shock,
+    )
+    backfill_rates["roc_dev_first5"] = roc_dev
+    backfill_rates["roc_holdout_last5"] = roc_holdout
+
     return {"rki_isolated": rki_iso, "rki_continuous_nonfrozen": rki_cont, "t2_v2": v2_out, "backfill_detector": backfill_rates}
 
 
@@ -766,17 +1088,58 @@ def run_suite4_stability_and_lambda(rki: dict) -> dict:
             cal_start=cal_start, cal_end=eval_start - DELAY_MAX,
             eval_start=eval_start, eval_end=eval_end, etas=DENSE_ETAS,
         )
-        r_all = (np.log1p(b["S_true"][:, eval_start:eval_end]) - np.log1p(np.maximum(b["S_hat"][:, eval_start:eval_end], 0.0))).ravel()
-        q90 = float(np.quantile(r_all, 0.90))
-        bw = 0.05
-        m_slope = float(np.mean(np.abs(r_all - q90) <= bw) / (2.0 * bw))
-        eta_crit = schur_raw / max(m_slope, 1e-6)
+        # Compute exact companion-matrix spectral-radius critical step size across kernel bandwidths for BOTH Delayed-ACI and ET-ACI
+        pc_log = (np.log1p(b["partial_cum"][:, eval_start:eval_end, :]) - np.log1p(np.maximum(b["S_hat"][:, eval_start:eval_end, None], 0.0)))
+        q90 = float(np.quantile(pc_log[:, :, DELAY_MAX], 0.90))
 
-        # Estimate empirical distributed-lag crossing density m_{D-1} at lag D-1 around q* = q90
-        r_lag_dm1 = (np.log1p(b["partial_cum"][:, eval_start:eval_end, DELAY_MAX - 1]) - np.log1p(np.maximum(b["S_hat"][:, eval_start:eval_end], 0.0))).ravel()
-        m_dm1 = float(np.mean(np.abs(r_lag_dm1 - q90) <= bw) / (2.0 * bw))
-        m0 = float(np.mean(np.abs((np.log1p(b["partial_cum"][:, eval_start:eval_end, 0]) - np.log1p(np.maximum(b["S_hat"][:, eval_start:eval_end], 0.0))).ravel() - q90) <= bw) / (2.0 * bw))
-        m_lagD_eff = float(m_slope - 0.90 * m_dm1)
+        def _rho_max(eta_v: float, coeffs: np.ndarray) -> float:
+            D_loc = len(coeffs) - 1
+            M = np.zeros((D_loc + 1, D_loc + 1), dtype=np.float64)
+            M[0, 0] = 1.0 - eta_v * coeffs[0]
+            for kk in range(1, D_loc + 1):
+                M[0, kk] = -eta_v * coeffs[kk]
+            for ii in range(1, D_loc + 1):
+                M[ii, ii - 1] = 1.0
+            return float(np.max(np.abs(np.linalg.eigvals(M))))
+
+        def _find_crit(coeffs: np.ndarray) -> float:
+            lo, hi = 0.001, 5.0
+            for _ in range(36):
+                mid = 0.5 * (lo + hi)
+                if _rho_max(mid, coeffs) < 1.0:
+                    lo = mid
+                else:
+                    hi = mid
+            return float(lo)
+
+        bw_sensitivity = {}
+        for bw_k in (0.03, 0.05, 0.08, 0.10):
+            mk_vec = np.array([np.mean(np.abs(pc_log[:, :, kk] - q90) <= bw_k) / (2.0 * bw_k) for kk in range(DELAY_MAX + 1)])
+            c_del = np.zeros(DELAY_MAX + 1, dtype=np.float64)
+            c_del[DELAY_MAX] = mk_vec[DELAY_MAX]
+            c_et = np.zeros(DELAY_MAX + 1, dtype=np.float64)
+            c_et[0] = 0.90 * mk_vec[0]
+            for kk in range(1, DELAY_MAX):
+                c_et[kk] = 0.90 * (mk_vec[kk] - mk_vec[kk - 1])
+            c_et[DELAY_MAX] = mk_vec[DELAY_MAX] - 0.90 * mk_vec[DELAY_MAX - 1]
+            ec_del = _find_crit(c_del)
+            ec_et = _find_crit(c_et)
+            bw_sensitivity[f"bw_{bw_k:.2f}"] = {
+                "bw": float(bw_k),
+                "m_D": float(mk_vec[DELAY_MAX]),
+                "m_Dm1": float(mk_vec[DELAY_MAX - 1]),
+                "m_lagD_eff": float(c_et[DELAY_MAX]),
+                "eta_crit_delayed": ec_del,
+                "eta_crit_et": ec_et,
+                "ratio_et_over_delayed": float(ec_et / max(ec_del, 1e-9)),
+            }
+
+        m_slope = bw_sensitivity["bw_0.05"]["m_D"]
+        m_dm1 = bw_sensitivity["bw_0.05"]["m_Dm1"]
+        m0 = float(np.mean(np.abs(pc_log[:, :, 0] - q90) <= 0.05) / 0.10)
+        m_lagD_eff = bw_sensitivity["bw_0.05"]["m_lagD_eff"]
+        eta_crit = schur_raw / max(m_slope, 1e-6)
+        eta_crit_et = bw_sensitivity["bw_0.05"]["eta_crit_et"]
 
         stab["series"][mtype] = {
             "empirical_density_m": m_slope,
@@ -784,6 +1147,8 @@ def run_suite4_stability_and_lambda(rki: dict) -> dict:
             "m_dm1_density": m_dm1,
             "m_lagD_eff_et": m_lagD_eff,
             "eta_crit_linear": eta_crit,
+            "eta_crit_et_linear": eta_crit_et,
+            "bw_sensitivity": bw_sensitivity,
             "delayed": _curve_points(res["Delayed-ACI"], DENSE_ETAS, None),
             "et": _curve_points(res["ET-ACI"], DENSE_ETAS, None),
         }
@@ -874,6 +1239,15 @@ def make_all_figures(s1: dict, s2: dict, s3: dict, s4: dict) -> None:
         if d05 and e05:
             ax.scatter([d05["width"]], [100 * d05["cov"]], s=90, facecolors="none", edgecolors="#c0392b", lw=1.8, zorder=8)
             ax.scatter([e05["width"]], [100 * e05["cov"]], s=90, facecolors="none", edgecolors="#1f618d", lw=1.8, zorder=8)
+        if title.startswith("A."):
+            nc_d = r16.get("S_nested_delayed_winter")
+            nc_e = r16.get("S_nested_et_winter")
+            pid05 = r16.get("S_pid05_winter")
+            if nc_d and nc_e:
+                ax.scatter([nc_d["width"]], [100 * nc_d["cov"]], marker="v", s=80, color="#922b21", edgecolors="black", lw=0.6, zorder=8, label="Del-NestedCV")
+                ax.scatter([nc_e["width"]], [100 * nc_e["cov"]], marker="P", s=95, color="#117864", edgecolors="black", lw=0.6, zorder=9, label="ET-NestedCV")
+            if pid05:
+                ax.scatter([pid05["width"]], [100 * pid05["cov"]], marker="X", s=85, color="#7d3c98", edgecolors="black", lw=0.6, zorder=7, label="Del-PID (0.05)")
         if xlim is not None:
             ax.set_xlim(xlim)
         ax.set_title(title, fontweight="bold")
@@ -958,26 +1332,29 @@ def make_all_figures(s1: dict, s2: dict, s3: dict, s4: dict) -> None:
         sr = st_s["series"][mtype]
         etas = st_s["etas"]
         ecrit = sr["eta_crit_linear"]
+        ecrit_et = sr["eta_crit_et_linear"]
         ax_top, ax_bot = axes[0, col], axes[1, col]
         ax_top.axvspan(0.01, 0.15, color="#d5f5e3", alpha=0.55, label=r"Practical zone $[0.01, 0.15]$")
         ax_top.plot(etas, [100 * p["cov"] for p in sr["delayed"]], "o--", color="#c0392b", lw=1.8, ms=4.0, label="Delayed-ACI (21d)")
         ax_top.plot(etas, [100 * p["cov"] for p in sr["et"]], "s-", color="#1f618d", lw=2.1, ms=4.5, label="ET-ACI (distributed-lag damped)")
         ax_top.axhline(90.0, color="#7f8c8d", ls=":", lw=1.1)
         ax_top.axvline(ecrit, color="#d35400", ls="-.", lw=1.3, label=fr"Delayed Schur $\eta_{{\mathrm{{crit}}}}\approx {ecrit:.2f}$")
+        ax_top.axvline(ecrit_et, color="#117864", ls="--", lw=1.3, label=fr"ET lin. $\eta_{{\mathrm{{crit}}}}^{{\mathrm{{ET}}}}\approx {ecrit_et:.2f}$")
         ax_top.set_title(f"{'A' if col==0 else 'B'}. 16 States {mtype}: Coverage vs Step Size", fontweight="bold")
         ax_top.set_ylabel("Overall 90% coverage (%)")
         ax_top.grid(alpha=0.25)
-        ax_top.legend(fontsize=7.2)
+        ax_top.legend(fontsize=6.9)
 
         ax_bot.axvspan(0.01, 0.15, color="#d5f5e3", alpha=0.55)
         ax_bot.plot(etas, [p["margin_sd"] for p in sr["delayed"]], "o--", color="#c0392b", lw=1.8, ms=4.0, label="Delayed-ACI (21d)")
         ax_bot.plot(etas, [p["margin_sd"] for p in sr["et"]], "s-", color="#1f618d", lw=2.1, ms=4.5, label="ET-ACI (distributed-lag + bounded)")
         ax_bot.axvline(ecrit, color="#d35400", ls="-.", lw=1.3)
+        ax_bot.axvline(ecrit_et, color="#117864", ls="--", lw=1.3)
         ax_bot.set_title(f"{'C' if col==0 else 'D'}. 16 States {mtype}: Margin $\\mathrm{{SD}}(q_c^U)$", fontweight="bold")
         ax_bot.set_xlabel(r"Adaptation step size $\eta$")
         ax_bot.set_ylabel(r"Temporal SD of $q_c^U$")
         ax_bot.grid(alpha=0.25)
-        ax_bot.legend(fontsize=7.2)
+        ax_bot.legend(fontsize=6.9)
     fig.suptitle(r"Distributed-Lag Gain Redistribution ($\eta \leq 0.15$) & Bounded Oscillation ($\eta \geq 0.20$)", fontsize=11.5, fontweight="bold", y=0.98)
     fig.tight_layout(rect=[0, 0, 1, 0.96])
     for ext in ("png", "pdf"):
@@ -1035,17 +1412,17 @@ def make_all_figures(s1: dict, s2: dict, s3: dict, s4: dict) -> None:
 def make_all_tables(s1: dict, s2: dict, s3: dict, s4: dict) -> None:
     os.makedirs(TAB_DIR, exist_ok=True)
 
-    # Table 1: ALL 6 Core RKI Panels (Full Sample + Uniform Oct 15 - Mar 15 Winter Waves) at stable eta=0.05 & DtACI
+    # Table 1: ALL 6 Core RKI Panels scored on causal horizon-matured S_c^(21) (with Nested-CV, Delayed-PID, eta=0.05 & DtACI)
     lines1 = [
         r"\begin{table}[!tbp]",
         r"\centering\footnotesize",
-        r"\setlength{\tabcolsep}{2.3pt}",
-        r"\caption{Complete German RKI evaluation ($1{,}133$ evaluation days, $D=21$): full sample vs.\ uniform calendar winter window (15 Oct--15 Mar each year) across all six region/model pairs (external frozen $B_5$-NPE in Supplementary Table~\ref{S-tab:s5_retro}). Cells show coverage (Pinball loss) at stable pre-specified step size $\eta=0.05$ ($< \eta_{\mathrm{crit}} \approx 0.081$), parameter-free \texttt{DtACI}, \texttt{Static}, and rolling empirical intervals (\texttt{Emp-Roll}).}",
+        r"\setlength{\tabcolsep}{2.0pt}",
+        r"\caption{German RKI evaluation ($1{,}133$ evaluation days, $D=21$\,d, scored against causal horizon-matured $S_c^{(21)}$; see Table~\ref{tab:external_raw_d40} for NaN-free $80{+}$d finalized truth and Supplementary Table~\ref{S-tab:s5_retro} for external $B_5$-NPE). Cells show coverage (Pinball loss) for \texttt{Static}, rolling empirical intervals (\texttt{Emp-Roll}), online \texttt{Nested-CV} (\texttt{Del}/\texttt{ET}), \texttt{Del-PID} ($\eta=0.05$, $k_I=0.05$), fixed $\eta=0.05$ ($<\eta_{\mathrm{crit}}^{\mathrm{Delay}}\approx 0.081$), and $q$-space \texttt{DtACI}.}",
         r"\label{tab:rki_main}",
         r"\resizebox{\textwidth}{!}{%",
-        r"\begin{tabular}{@{}lllrrrrrr@{}}",
+        r"\begin{tabular}{@{}lllrrrrrrrr@{}}",
         r"\toprule",
-        r"Panel \& Base & Target & Window & Static (pb) & Emp-Roll (pb) & Del $\eta{=}0.05$ & ET $\eta{=}0.05$ & Del-DtACI & ET-DtACI \\",
+        r"Panel \& Base & Target & Window & Static (pb) & Emp-Roll (pb) & Del-NCV (pb) & ET-NCV (pb) & Del-PID (pb) & Del $0.05$ & ET $0.05$ & ET-DtACI \\",
         r"\midrule",
     ]
     core_runs = [
@@ -1061,23 +1438,25 @@ def make_all_tables(s1: dict, s2: dict, s3: dict, s4: dict) -> None:
         for wkey, wlbl in [("S_overall", "Full (1,133d)"), ("S_winter", "Winter waves")]:
             blk = r[wkey]
             st, er, f05, dt = blk["static"], blk["emp_roll"], blk["fixed"]["eta_0.05"], blk["dtaci"]
+            ncd, nce, pid5 = blk["nested_cv"]["delayed"], blk["nested_cv"]["et"], blk["pid_005"]
             lines1.append(
-                f"{lbl} & $S_t$ & {wlbl} & {100*st['cov']:.1f}\\% ({st['score']:.3f}) & "
+                f"{lbl} & $S_t^{{(21)}}$ & {wlbl} & {100*st['cov']:.1f}\\% ({st['score']:.3f}) & "
                 f"{100*er['cov']:.1f}\\% ({er['score']:.3f}) & "
+                f"{100*ncd['cov']:.1f}\\% ({ncd['score']:.3f}) & "
+                f"{100*nce['cov']:.1f}\\% ({nce['score']:.3f}) & "
+                f"{100*pid5['cov']:.1f}\\% ({pid5['score']:.3f}) & "
                 f"{100*f05['cov_delayed']:.1f}\\% ({f05['score_delayed']:.3f}) & "
                 f"{100*f05['cov_et']:.1f}\\% ({f05['score_et']:.3f}) & "
-                f"{100*dt['cov_delayed']:.1f}\\% ({dt['score_delayed']:.3f}) & "
                 f"{100*dt['cov_et']:.1f}\\% ({dt['score_et']:.3f}) \\\\"
             )
         if key in ("National_DE__CL-7d", "All_16_States__CL-7d", "All_16_States__B1-CL-7d"):
             lb = r["L_winter"]
             f05l, dtl, erl = lb["fixed"]["eta_0.05"], lb["dtaci"], lb["emp_roll"]
             lines1.append(
-                f"{lbl} & $\\Lambda_t$ & Winter waves & {100*lb['static']['cov']:.1f}\\% ({lb['static']['score']:.3f}) & "
-                f"{100*erl['cov']:.1f}\\% ({erl['score']:.3f}) & "
+                f"{lbl} & $\\Lambda_t^{{(21)}}$ & Winter waves & {100*lb['static']['cov']:.1f}\\% ({lb['static']['score']:.3f}) & "
+                f"{100*erl['cov']:.1f}\\% ({erl['score']:.3f}) & -- & -- & -- & "
                 f"{100*f05l['cov_delayed']:.1f}\\% ({f05l['score_delayed']:.3f}) & "
                 f"{100*f05l['cov_et']:.1f}\\% ({f05l['score_et']:.3f}) & "
-                f"{100*dtl['cov_delayed']:.1f}\\% ({dtl['score_delayed']:.3f}) & "
                 f"{100*dtl['cov_et']:.1f}\\% ({dtl['score_et']:.3f}) \\\\"
             )
         if idx_k < len(core_runs) - 1:
@@ -1086,24 +1465,25 @@ def make_all_tables(s1: dict, s2: dict, s3: dict, s4: dict) -> None:
     with open(os.path.join(TAB_DIR, "table_1_rki_main.tex"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines1) + "\n")
 
-    # Table 2: External PR Dengue (EB-CL) + Raw RKI + D=40 / 80+d (UNIFORM cov (pb) across ALL columns!)
+    # Table 2: External PR Dengue (26w) + ALL 6 Raw Un-Preprocessed RKI Panels + Raw & Clean D=40 + Valid NaN-free 80+d
     den = s2["pr_dengue"]
     raw = s2["raw_rki"]
     d40 = s2["d40_and_80plus"]
+    v80 = d40["d21_vs_80plus"]
     lines2_ext = [
         r"\begin{table}[!tbp]",
         r"\centering\footnotesize",
-        r"\setlength{\tabcolsep}{2.4pt}",
-        r"\caption{External validation and horizon/preprocessing sensitivity with uniform coverage (Pinball loss) formatting: (top) Puerto Rico Dengue weekly incidence ($N_t$, $D=8$w causal updates on lag-8w counts, scored on exact 26w finalized totals using \texttt{EB-CL-weekly}); (middle) raw un-preprocessed 16-state RKI preserving negative increments ($0.59\%$ cells $<0$, maturity-reconciled); (bottom) extended RKI horizon ($D=40$\,d, where summer-2021 calibration pins $q_0^U = "
-        + f"{d40['q0_U']:.2f}" + r"$) and $D=21$\,d bounds scored against $80{+}$d finalized counts.}",
+        r"\setlength{\tabcolsep}{2.2pt}",
+        r"\caption{External replication, full-panel raw un-preprocessed RKI ($0.59\%$ cells $<0$, zero smoothing), long horizon ($D=40$\,d, $q_0^U="
+        + f"{d40['q0_U']:.2f}" + r"$), and valid NaN-free $80{+}$d finalized truth ($" + f"{v80['n_valid_days']:,}" + r"$ days ending " + v80["last_valid_date"] + r"). Uniform coverage (Pinball) reporting across all rows.}",
         r"\label{tab:external_raw_d40}",
         r"\resizebox{\textwidth}{!}{%",
         r"\begin{tabular}{@{}llrrrrrr@{}}",
         r"\toprule",
-        r"Dataset / Sensitivity & Window & Static (pb) & Emp-Roll (pb) & Del $\eta{=}0.05$ (pb) & ET $\eta{=}0.05$ (pb) & Del-DtACI (pb) & ET-DtACI (pb) \\",
+        r"Dataset / Sensitivity & Window / Truth & Static (pb) & Emp-Roll (pb) & Del $\eta{=}0.05$ (pb) & ET $\eta{=}0.05$ (pb) & Del-DtACI / 0.01 & ET-DtACI / 0.01 \\",
         r"\midrule",
     ]
-    for wlbl, blk in [("Overall (957w)", den["overall"]), ("Aug--Dec High (394w)", den["high_season"])]:
+    for wlbl, blk in [("Overall (957w, 26w truth)", den["overall"]), ("Aug--Dec High (394w, 26w)", den["high_season"])]:
         f05, dt = blk["fixed"]["eta_0.05"], blk["dtaci"]
         lines2_ext.append(
             f"PR Dengue ($D=8$w) & {wlbl} & {100*blk['static']['cov']:.1f}\\% ({blk['static']['score']:.3f}) & "
@@ -1114,18 +1494,32 @@ def make_all_tables(s1: dict, s2: dict, s3: dict, s4: dict) -> None:
             f"{100*dt['cov_et']:.1f}\\% ({dt['score_et']:.3f}) \\\\"
         )
     lines2_ext.append(r"\midrule")
-    for wlbl, st_b, er_b, d_b, e_b, dtd, dte in [
-        ("Overall (1,133d)", raw["static_overall"], raw["emp_roll_overall"], raw["fixed"]["eta_0.05"]["overall_delayed"], raw["fixed"]["eta_0.05"]["overall_et_rec"], raw["dtaci_overall"]["delayed"], raw["dtaci_overall"]["et"]),
-        ("Winter waves", raw["static_winter"], raw["emp_roll_winter"], raw["fixed"]["eta_0.05"]["winter_delayed"], raw["fixed"]["eta_0.05"]["winter_et_rec"], raw["dtaci_winter"]["delayed"], raw["dtaci_winter"]["et"]),
+    for pkey, plbl in [
+        ("National_DE__CL-7d", "Raw DE CL-7d (FTR 0.00\\%)"),
+        ("National_DE__B1-CL-7d", r"Raw DE $B_1$ (FTR 0.00\%)"),
+        ("All_16_States__CL-7d", "Raw 16 St. CL-7d (FTR 0.49\\%)"),
+        ("All_16_States__B1-CL-7d", r"Raw 16 St. $B_1$ (FTR 0.39\%)"),
+        ("DE_6_Age_Strata__CL-7d", "Raw 6 Age CL-7d (FTR 0.60\\%)"),
+        ("DE_6_Age_Strata__B1-CL-7d", r"Raw 6 Age $B_1$ (FTR 0.30\%)"),
     ]:
+        rp = raw["all_panels"][pkey]
         lines2_ext.append(
-            f"Raw RKI ($D=21$d) & {wlbl} & {100*st_b['cov_mean']:.1f}\\% ({st_b['score_mean']:.3f}) & "
-            f"{100*er_b['cov_mean']:.1f}\\% ({er_b['score_mean']:.3f}) & "
-            f"{100*d_b['cov_mean']:.1f}\\% ({d_b['score_mean']:.3f}) & "
-            f"{100*e_b['cov_mean']:.1f}\\% ({e_b['score_mean']:.3f}) & "
-            f"{100*dtd['cov_mean']:.1f}\\% ({dtd['score_mean']:.3f}) & "
-            f"{100*dte['cov_mean']:.1f}\\% ({dte['score_mean']:.3f}) \\\\"
+            f"{plbl} & Overall ($S^{{(21)}}$) & {100*rp['static_overall']['cov_mean']:.1f}\\% ({rp['static_overall']['score_mean']:.3f}) & "
+            f"{100*rp['emp_roll_overall']['cov_mean']:.1f}\\% ({rp['emp_roll_overall']['score_mean']:.3f}) & "
+            f"{100*rp['eta05_delayed_ov']['cov_mean']:.1f}\\% ({rp['eta05_delayed_ov']['score_mean']:.3f}) & "
+            f"{100*rp['eta05_et_ov']['cov_mean']:.1f}\\% ({rp['eta05_et_ov']['score_mean']:.3f}) & "
+            f"{100*rp['dtaci_ov']['delayed']['cov_mean']:.1f}\\% ({rp['dtaci_ov']['delayed']['score_mean']:.3f}) & "
+            f"{100*rp['dtaci_ov']['et']['cov_mean']:.1f}\\% ({rp['dtaci_ov']['et']['score_mean']:.3f}) \\\\"
         )
+    raw40 = raw["d40_raw_16states"]
+    lines2_ext.append(
+        f"Raw 16 St. ($D=40$d, FTR 0.97\\%) & Overall ($S^{{(40)}}$) & {100*raw40['static_ov']['cov_mean']:.1f}\\% ({raw40['static_ov']['score_mean']:.3f}) & "
+        f"{100*raw40['emp_roll_ov']['cov_mean']:.1f}\\% ({raw40['emp_roll_ov']['score_mean']:.3f}) & "
+        f"{100*raw40['eta05_delayed_ov']['cov_mean']:.1f}\\% ({raw40['eta05_delayed_ov']['score_mean']:.3f}) & "
+        f"{100*raw40['eta05_et_ov']['cov_mean']:.1f}\\% ({raw40['eta05_et_ov']['score_mean']:.3f}) & "
+        f"{100*raw40['dtaci_ov']['delayed']['cov_mean']:.1f}\\% ({raw40['dtaci_ov']['delayed']['score_mean']:.3f}) & "
+        f"{100*raw40['dtaci_ov']['et']['cov_mean']:.1f}\\% ({raw40['dtaci_ov']['et']['score_mean']:.3f}) \\\\"
+    )
     lines2_ext.append(r"\midrule")
     for wlbl, st_b, er_b, d_b, e_b, dtd, dte in [
         ("Overall (1,095d)", d40["static_overall"], d40["emp_roll_overall"], d40["fixed"]["eta_0.05"]["overall_delayed"], d40["fixed"]["eta_0.05"]["overall_et"], d40["dtaci_overall"]["delayed"], d40["dtaci_overall"]["et"]),
@@ -1139,11 +1533,24 @@ def make_all_tables(s1: dict, s2: dict, s3: dict, s4: dict) -> None:
             f"{100*dtd['cov_mean']:.1f}\\% ({dtd['score_mean']:.3f}) & "
             f"{100*dte['cov_mean']:.1f}\\% ({dte['score_mean']:.3f}) \\\\"
         )
-    v80 = d40["d21_vs_80plus"]["eta_0.05"]
+    # Valid NaN-free 80+d truth rows (last 2 cols give eta=0.01 Del / ET)
     lines2_ext.append(
-        f"$D{{=}}21$ vs $80{{+}}$d truth & Overall / Winter & -- & -- & "
-        f"{100*v80['cov_overall_delayed_vs_80p']:.1f}\\% / {100*v80['cov_winter_delayed_vs_80p']:.1f}\\% & "
-        f"{100*v80['cov_overall_et_vs_80p']:.1f}\\% / {100*v80['cov_winter_et_vs_80p']:.1f}\\% & -- & -- \\\\"
+        f"$D{{=}}21$ vs $80{{+}}$d (NaN-free) & Overall (1,095d) & "
+        f"{100*v80['static']['overall']['cov']:.1f}\\% ({v80['static']['overall']['score']:.3f}) & "
+        f"{100*v80['emp_roll']['overall']['cov']:.1f}\\% ({v80['emp_roll']['overall']['score']:.3f}) & "
+        f"{100*v80['delayed_05']['overall']['cov']:.1f}\\% ({v80['delayed_05']['overall']['score']:.3f}) & "
+        f"{100*v80['et_05']['overall']['cov']:.1f}\\% ({v80['et_05']['overall']['score']:.3f}) & "
+        f"{100*v80['delayed_01']['overall']['cov']:.1f}\\% ({v80['delayed_01']['overall']['score']:.3f}) & "
+        f"{100*v80['et_01']['overall']['cov']:.1f}\\% ({v80['et_01']['overall']['score']:.3f}) \\\\"
+    )
+    lines2_ext.append(
+        f"$D{{=}}21$ vs $80{{+}}$d (NaN-free) & Winter waves & "
+        f"{100*v80['static']['winter']['cov']:.1f}\\% ({v80['static']['winter']['score']:.3f}) & "
+        f"{100*v80['emp_roll']['winter']['cov']:.1f}\\% ({v80['emp_roll']['winter']['score']:.3f}) & "
+        f"{100*v80['delayed_05']['winter']['cov']:.1f}\\% ({v80['delayed_05']['winter']['score']:.3f}) & "
+        f"{100*v80['et_05']['winter']['cov']:.1f}\\% ({v80['et_05']['winter']['score']:.3f}) & "
+        f"{100*v80['delayed_01']['winter']['cov']:.1f}\\% ({v80['delayed_01']['winter']['score']:.3f}) & "
+        f"{100*v80['et_01']['winter']['cov']:.1f}\\% ({v80['et_01']['winter']['score']:.3f}) \\\\"
     )
     lines2_ext += [r"\bottomrule", r"\end{tabular}}", r"\end{table}"]
     with open(os.path.join(TAB_DIR, "table_2_external_raw_d40.tex"), "w", encoding="utf-8") as f:
@@ -1154,7 +1561,7 @@ def make_all_tables(s1: dict, s2: dict, s3: dict, s4: dict) -> None:
         r"\begin{table}[!tbp]",
         r"\centering\footnotesize",
         r"\setlength{\tabcolsep}{2.2pt}",
-        r"\caption{Shift versus withholding dichotomy (14-day post-shock window $[t^*, t^*{+}13]$) at stable $\eta=0.05$ and parameter-free \texttt{DtACI}. Isolated RKI ($N=160$) and Continuous RKI (live for 60\,d pre-shock from non-overlapping calibration $[40, 111)$ with rolling \texttt{CL-7d}, updating strictly on lag-21 observed counts) include 10-date calendar-clustered 95\% CIs ($\Delta\mathrm{pb} = \mathrm{ET} - \mathrm{Del}$ at $\eta=0.05$).}",
+        r"\caption{Shift versus withholding dichotomy (14-day post-shock window $[t^*, t^*{+}13]$) at stable $\eta=0.05$ and \texttt{DtACI}. Under Isolated RKI ($N=160$, frozen point predictor on all rows including Stationary/Null), Wait-$D$ \texttt{Delayed-ACI} receives zero updates in $[t^*, t^*{+}13]$ and equals \texttt{Static}. Continuous RKI runs live for 60\,d pre-shock from calibration $[40, 111)$. Intervals are 10-date calendar-clustered 95\% CIs ($\Delta\mathrm{pb} = \mathrm{ET} - \mathrm{Del}$ at $\eta=0.05$).}",
         r"\label{tab:dichotomy}",
         r"\resizebox{\textwidth}{!}{%",
         r"\begin{tabular}{@{}llrrrrr@{}}",
@@ -1162,7 +1569,7 @@ def make_all_tables(s1: dict, s2: dict, s3: dict, s4: dict) -> None:
         r"Protocol & Regime (Type) & Static / ET cov & $\tau_{\mathrm{med}}^U$ ($s_{\mathrm{med}}$) & $\eta{=}0.05$ Del/ET (red.) & 10-date CI ($\Delta\mathrm{pb}$) & DtACI Del/ET (red.) \\",
         r"\midrule",
     ]
-    for sk in ("step3", "step5", "drift4", "step3_freeze5", "freeze5", "freeze7", "none"):
+    for sk in ("step3", "step5", "drift4", "step3_freeze5", "freeze5_pure", "freeze5", "freeze7", "none"):
         x = s3["rki_isolated"][sk]
         d = x["diag_14d"]
         ci = x["eta05_pb_diff_clustered_ci"]
@@ -1200,7 +1607,7 @@ def make_all_tables(s1: dict, s2: dict, s3: dict, s4: dict) -> None:
     with open(os.path.join(TAB_DIR, "table_3_dichotomy.tex"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines3_dich) + "\n")
 
-    # Table 4: Covariance-Aware Lambda Decomposition (clean $r = a$--$b$, ZERO -- in math mode!)
+    # Table 4: Covariance-Aware Lambda Decomposition (links to rem:lambda-decomp)
     ld_keys = [
         ("National_DE__CL-7d__overall", "DE CL-7d (overall)"),
         ("National_DE__CL-7d__winter_waves", "DE CL-7d (winter waves)"),
@@ -1218,7 +1625,7 @@ def make_all_tables(s1: dict, s2: dict, s3: dict, s4: dict) -> None:
         r"\centering\footnotesize",
         r"\setlength{\tabcolsep}{3.2pt}",
         (
-            r"\caption{Exact covariance-aware log-error variance decomposition $\mathrm{Var}(e_{\Lambda}) = \mathrm{Var}(e_{\mathrm{num}}) + \mathrm{Var}(e_{\mathrm{den}}) - 2\,\mathrm{Cov}(e_{\mathrm{num}}, e_{\mathrm{den}})$ across German RKI panels (Proposition~\ref{prop:lambda}). Shared short lags induce positive correlation $r = "
+            r"\caption{Covariance-aware log-error variance decomposition $\mathrm{Var}(e_{\Lambda}) = \mathrm{Var}(e_{\mathrm{num}}) + \mathrm{Var}(e_{\mathrm{den}}) - 2\,\mathrm{Cov}(e_{\mathrm{num}}, e_{\mathrm{den}})$ across German RKI panels (Remark~\ref{rem:lambda-decomp}). Shared short lags induce positive correlation $r = "
             + f"{min(r_vals):.2f}$--${max(r_vals):.2f}$"
             + r", leaving $\mathrm{Var}(e_{\mathrm{num}})/\mathrm{Var}(e_{\Lambda}) = "
             + f"{min(rat_vals):.2f}$--${max(rat_vals):.2f}\\times$"
@@ -1241,7 +1648,7 @@ def make_all_tables(s1: dict, s2: dict, s3: dict, s4: dict) -> None:
     with open(os.path.join(TAB_DIR, "table_4_lambda_decomp.tex"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines4) + "\n")
 
-    # Table S1: Related Work
+    # Table S1: Related Work (includes Kim et al. 2026 & Skalse et al. 2026 & Angelopoulos et al. 2023)
     s1_lines = [
         r"\begin{table}[!tbp]",
         r"\centering\footnotesize",
@@ -1255,13 +1662,16 @@ def make_all_tables(s1: dict, s2: dict, s3: dict, s4: dict) -> None:
         r"\midrule",
         r"Cand\`es, Lei, Ren (2023) & Static right censoring & No (exchangeable) & No & No & No \\",
         r"Liu, de Paula, Tamer (2025) & Static interval outcomes & No (exchangeable) & No & No & No \\",
+        r"Angelopoulos et al.\ (2023) & Immediate error PID & Yes (conformal PID) & No & No & No \\",
         r"Wang \& Hyndman (2024) & Multi-step ARMA errors & Yes (ACI/PID) & No & No & Linear MA step control \\",
         r"Bao et al.\ (2025, CAP) & Selective delayed outcomes & Yes (FCR) & No & No & No \\",
         r"Lu et al.\ (2025) & Delayed selection feedback & Yes (FDR/conformal) & No & No & Feedback-enhanced \\",
         r"Johnson et al.\ (2025) & Historical empirical errors & Rolling non-conformal & No & No & Empirical baseline \\",
         r"Wang \& Simeone (2026) & Random lag / capacity drop & Yes (OCRC/IPW) & No & No & Capacity scaling \\",
+        r"Kim et al.\ (2026) & Delayed / revised outcomes & Yes (downside mix) & No & No & No \\",
+        r"Skalse et al.\ (2026) & Active label queries & Yes (partial monitoring) & No & No & Regret / query bound \\",
         r"El Halabi \& Brandt (2026) & Fixed lag $\tau$ reveal & Yes (ACI) & No (blind $\tau$\,d) & No & $r=\tau/L$ diagnostic \\",
-        r"\textbf{ET-ACI (this work)} & \textbf{Daily monotone lower bound} & \textbf{Yes (ACI / DtACI)} & \textbf{Yes ($\tau_t^U \ll D$)} & \textbf{Yes} & \textbf{Shift/Withhold + Dist.-Lag} \\",
+        r"\textbf{ET-ACI (this work)} & \textbf{Daily monotone lower bound} & \textbf{Yes (ACI / $q$-DtACI)} & \textbf{Yes ($\tau_t^U \ll D$)} & \textbf{Yes} & \textbf{Shift/Withhold + Dist.-Lag} \\",
         r"\bottomrule",
         r"\end{tabular}}",
         r"\end{table}",
@@ -1269,68 +1679,114 @@ def make_all_tables(s1: dict, s2: dict, s3: dict, s4: dict) -> None:
     with open(os.path.join(TAB_DIR, "table_s1_related_work.tex"), "w", encoding="utf-8") as f:
         f.write("\n".join(s1_lines) + "\n")
 
-    # Table S2: Two-Sided + Nested-CV + Backfill Detector + 5%-Stress Downward Revision Reconciliation
-    ts = s1["runs"]["All_16_States__CL-7d"]["twosided_winter"]
-    nc16 = s1["runs"]["All_16_States__CL-7d"]["S_winter"]["nested_cv"]
+    # Table S2: Comprehensive Sensitivity, Event-Level Surges, Ablations, Original-Scale Pinball, and Detector ROC
+    r16 = s1["runs"]["All_16_States__CL-7d"]
+    ts = r16["twosided_winter"]
+    ov_r16 = r16["S_overall"]
+    win_r16 = r16["S_winter"]
+    nc16_win = win_r16["nested_cv"]
+    nc16_ov = ov_r16["nested_cv"]
     bf = s3["backfill_detector"]
     hp = s2["raw_rki"]["heavy_purge_stress"]["eta_0.05"]
     hp10 = s2["raw_rki"]["heavy_purge_stress"]["eta_0.10"]
+    abl = s1["ablations_16st"]
+    ep_omic = s1["real_episodes"]["nov_dec_2021_delta_omicron"]
+    ep_aut = s1["real_episodes"]["sep_oct_2022_autumn"]
+    roc_h = bf["roc_holdout_last5"]
+    den_hp = den["ebcl_hyperparam_sensitivity"]
     s2_lines = [
         r"\begin{table}[!tbp]",
         r"\centering\footnotesize",
-        r"\setlength{\tabcolsep}{3.5pt}",
-        r"\caption{Two-sided 90\% interval sensitivity ($\alpha_U=\alpha_L=0.05$, $q_L \ge 0.02$) on 16-state RKI winter waves (Static: "
-        + f"{100*ts['static']['cov_mean']:.1f}\\%, $w_2={ts['static']['width_mean']:.3f}$, IS90 ${ts['static']['score_mean']:.3f}$), "
-        + r"one-sided causal \texttt{Nested-CV}, cross-lag backfill drop detector ($d \ge 4$, days $1$--$4$ triggers), and synthetic heavy downward-revision stress test ($35\%$ rows spiked $+18\%$ at lag $2$, removed at lag $10$).}",
+        r"\setlength{\tabcolsep}{3.2pt}",
+        r"\caption{Sensitivity, ablations, real epidemiological surge episodes, original-count Pinball, and out-of-sample backfill detector ROC on 16-state RKI and Puerto Rico Dengue.}",
         r"\label{tab:s2_twosided}",
         r"\resizebox{\textwidth}{!}{%",
         r"\begin{tabular}{@{}lrr@{}}",
         r"\toprule",
-        r"Sensitivity / Setting & Delayed-ACI / Unreconciled & ET-ACI / Reconciled \\",
+        r"Sensitivity / Ablation / Episode & Comparator (\texttt{Delayed} / Baseline) & \texttt{ET-ACI} / Alternative \\",
         r"\midrule",
     ]
     for pd, pe in zip(ts["delayed_curve"], ts["et_curve"]):
-        if pd["eta"] not in (0.01, 0.02, 0.05, 0.10, 0.15, 0.20):
+        if pd["eta"] not in (0.01, 0.05, 0.10):
             continue
         s2_lines.append(
-            f"Two-sided $\\eta={pd['eta']:.2f}$ cov ($w_2$, IS90) & {100*pd['cov']:.1f}\\% ({pd['width']:.3f}, {pd['score']:.3f}) & "
+            f"Two-sided 90\\% winter $\\eta={pd['eta']:.2f}$ ($w_2$, IS90) & {100*pd['cov']:.1f}\\% ({pd['width']:.3f}, {pd['score']:.3f}) & "
             f"{100*pe['cov']:.1f}\\% ({pe['width']:.3f}, {pe['score']:.3f}) \\\\"
         )
     s2_lines.append(r"\midrule")
     s2_lines.append(
-        f"One-sided Nested-CV cov ($q_U$, Pinball) & {100*nc16['delayed']['cov']:.1f}\\% ({nc16['delayed']['width']:.3f}, {nc16['delayed']['score']:.3f}) & "
-        f"{100*nc16['et']['cov']:.1f}\\% ({nc16['et']['width']:.3f}, {nc16['et']['score']:.3f}) \\\\"
+        f"Optimal $\\eta=0.01$ 16 St.\\ Overall ($w$, log pb) & "
+        f"{100*ov_r16['fixed']['eta_0.01']['cov_delayed']:.1f}\\% ({ov_r16['fixed']['eta_0.01']['width_delayed']:.3f}, {ov_r16['fixed']['eta_0.01']['score_delayed']:.4f}) & "
+        f"{100*ov_r16['fixed']['eta_0.01']['cov_et']:.1f}\\% ({ov_r16['fixed']['eta_0.01']['width_et']:.3f}, {ov_r16['fixed']['eta_0.01']['score_et']:.4f}) \\\\"
     )
+    s2_lines.append(
+        f"Online Nested-CV 16 St.\\ Overall ($w$, log pb) & "
+        f"{100*nc16_ov['delayed']['cov']:.1f}\\% ({nc16_ov['delayed']['width']:.3f}, {nc16_ov['delayed']['score']:.4f}) & "
+        f"{100*nc16_ov['et']['cov']:.1f}\\% ({nc16_ov['et']['width']:.3f}, {nc16_ov['et']['score']:.4f}) \\\\"
+    )
+    s2_lines.append(
+        f"Original-scale Pinball $\\eta=0.05$ (16 St.\\ Overall / Winter) & "
+        f"{ov_r16['fixed']['eta_0.05']['score_raw_delayed']:.2f} / {win_r16['fixed']['eta_0.05']['score_raw_delayed']:.2f} & "
+        f"{ov_r16['fixed']['eta_0.05']['score_raw_et']:.2f} / {win_r16['fixed']['eta_0.05']['score_raw_et']:.2f} \\\\"
+    )
+    s2_lines.append(
+        f"Lag-0-only trigger ablation ($\eta=0.05$ Ov / Win log pb) & "
+        f"Lag-0 only: {100*abl['lag0_only_eta05_ov']['cov_mean']:.1f}\\% ({abl['lag0_only_eta05_ov']['score_mean']:.4f} / {abl['lag0_only_eta05_win']['score_mean']:.4f}) & "
+        f"Full-lag ET: {100*ov_r16['fixed']['eta_0.05']['cov_et']:.1f}\\% ({ov_r16['fixed']['eta_0.05']['score_et']:.4f} / {win_r16['fixed']['eta_0.05']['score_et']:.4f}) \\\\"
+    )
+    dt2 = abl["dtaci_lr_sensitivity"]["lr_2"]
+    dt10 = abl["dtaci_lr_sensitivity"]["lr_10"]
+    dt30 = abl["dtaci_lr_sensitivity"]["lr_30"]
+    s2_lines.append(
+        f"$q$-DtACI learning-rate $l_w \\in \\{{2, 10, 30\\}}$ cov (log pb) & "
+        f"Del: {100*dt2['delayed_ov']['cov_mean']:.1f} / {100*dt10['delayed_ov']['cov_mean']:.1f} / {100*dt30['delayed_ov']['cov_mean']:.1f}\\% & "
+        f"ET: {100*dt2['et_ov']['cov_mean']:.1f} ({dt2['et_ov']['score_mean']:.4f}) / {100*dt10['et_ov']['cov_mean']:.1f} ({dt10['et_ov']['score_mean']:.4f}) / {100*dt30['et_ov']['cov_mean']:.1f}\\% \\\\"
+    )
+    s2_lines.append(r"\midrule")
+    s2_lines.append(
+        f"Real RKI Nov--Dec 2021 Delta/Omicron ($n=61$d, Stat: {100*ep_omic['static']['cov']:.1f}\\%, pb {ep_omic['static']['score']:.4f}) & "
+        f"Del 0.01 / 0.05: {100*ep_omic['del_01']['cov']:.1f} ({ep_omic['del_01']['score']:.4f}) / {100*ep_omic['del_05']['cov']:.1f}\\% ({ep_omic['del_05']['score']:.4f}) & "
+        f"ET 0.01 / 0.05: {100*ep_omic['et_01']['cov']:.1f} ({ep_omic['et_01']['score']:.4f}) / {100*ep_omic['et_05']['cov']:.1f}\\% ({ep_omic['et_05']['score']:.4f}) \\\\"
+    )
+    s2_lines.append(
+        f"Real RKI Sep--Oct 2022 Autumn ($n=47$d, Stat: {100*ep_aut['static']['cov']:.1f}\\%, pb {ep_aut['static']['score']:.4f}) & "
+        f"Del 0.05 / PID: {100*ep_aut['del_05']['cov']:.1f} ({ep_aut['del_05']['score']:.4f}) / {100*ep_aut['pid_05']['cov']:.1f}\\% ({ep_aut['pid_05']['score']:.4f}) & "
+        f"ET 0.05 / NCV: {100*ep_aut['et_05']['cov']:.1f} ({ep_aut['et_05']['score']:.4f}) / {100*ep_aut['et_ncv']['cov']:.1f}\\% ({ep_aut['et_ncv']['score']:.4f}) \\\\"
+    )
+    s2_lines.append(
+        f"Dengue EB-CL prior/win sens.\\ ($w_1=0.5$ / $t_w=78$w High ET-DtACI) & "
+        f"Main ($0.7,1.5,52$): {100*den_hp['w070_k15_t52_main']['dtaci_et_hi']['cov']:.1f}\\% ({den_hp['w070_k15_t52_main']['dtaci_et_hi']['pb']:.3f}) & "
+        f"$w_1{{=}}0.5$: {100*den_hp['w050_k15_t52']['dtaci_et_hi']['cov']:.1f}\\%, $t_w{{=}}78$: {100*den_hp['w070_k15_t78']['dtaci_et_hi']['cov']:.1f}\\% \\\\"
+    )
+    s2_lines.append(r"\midrule")
     s2_lines.append(
         f"Heavy downward-rev.\\ stress ($\eta=0.05$, FTR {100*hp['false_trig_rate']:.1f}\\%) & "
         f"Unrec: {100*hp['cov_unrec']:.1f}\\% ($w={hp['width_unrec']:.3f}$) & "
         f"Rec: {100*hp['cov_rec']:.1f}\\% ($w={hp['width_rec']:.3f}$) \\\\"
     )
     s2_lines.append(
-        f"Heavy downward-rev.\\ stress ($\eta=0.10$, FTR {100*hp10['false_trig_rate']:.1f}\\%) & "
-        f"Unrec: {100*hp10['cov_unrec']:.1f}\\% ($w={hp10['width_unrec']:.3f}$) & "
-        f"Rec: {100*hp10['cov_rec']:.1f}\\% ($w={hp10['width_rec']:.3f}$) \\\\"
-    )
-    s2_lines.append(
-        f"Backfill drop detector ($d \\ge 4$, days 1--4) & "
-        f"Freeze 5d / 7d: {100*bf['freeze5']['days_1_4']:.1f}\\% / {100*bf['freeze7']['days_1_4']:.1f}\\% & "
+        f"Backfill drop detector (All / Holdout ROC-AUC {roc_h['auc']:.3f}) & "
+        f"Pure $r=0$ / 85\\% Freeze: {100*bf['freeze5_pure']['days_1_4']:.1f}\\% / {100*bf['freeze5']['days_1_4']:.1f}\\% & "
         f"Shift +3d / Drift / Null FPR: {100*bf['step3']['days_1_4']:.1f}\\% / {100*bf['drift4']['days_1_4']:.1f}\\% / {100*bf['none']['days_1_4']:.1f}\\% \\\\"
     )
     s2_lines += [r"\bottomrule", r"\end{tabular}}", r"\end{table}"]
     with open(os.path.join(TAB_DIR, "table_s2_twosided_sensitivity.tex"), "w", encoding="utf-8") as f:
         f.write("\n".join(s2_lines) + "\n")
 
-    # Table S3: Stability Grid + Distributed-Lag Effective Slopes
+    # Table S3: Stability Grid + Companion-Matrix Critical Step Sizes + Prop 1 Realized Bounds
     st_s = s4["stability"]
     cl_sl, b1_sl = st_s["series"]["CL-7d"], st_s["series"]["B1-CL-7d"]
+    diag01 = r16["S_overall"]["fixed"]["eta_0.01"]["diag_et"]
+    diag05 = r16["S_overall"]["fixed"]["eta_0.05"]["diag_et"]
+    bw03 = cl_sl["bw_sensitivity"]["bw_0.03"]
+    bw05 = cl_sl["bw_sensitivity"]["bw_0.05"]
+    bw10 = cl_sl["bw_sensitivity"]["bw_0.10"]
     s3_lines = [
         r"\begin{table}[!tbp]",
         r"\centering\footnotesize",
         r"\setlength{\tabcolsep}{3.5pt}",
-        r"\caption{Overall 90\% coverage and temporal margin SD $\mathrm{SD}(q_c^U)$ across 1,133 continuous days on 16 States RKI (Proposition~\ref{M-prop:stability} and Remark~\ref{M-rem:damping}). Delayed Kuruklis Schur threshold: $\eta_{\mathrm{crit}} = "
-        + f"{cl_sl['eta_crit_linear']:.3f}$ (\\texttt{{CL-7d}}, $m={cl_sl['empirical_density_m']:.3f}$) and ${b1_sl['eta_crit_linear']:.3f}$ ($B_1$, $m={b1_sl['empirical_density_m']:.3f}$). "
-        + r"Under \texttt{ET-ACI}, early-lag mass reduces the lag-$D$ linearized coefficient from $m$ to $m - (1-\alpha)m_{D-1} = "
-        + f"{cl_sl['m_lagD_eff_et']:.3f}$ (\\texttt{{CL-7d}}) and ${b1_sl['m_lagD_eff_et']:.3f}$ ($B_1$)." + r"}",
+        r"\caption{Overall 90\% coverage and temporal margin SD $\mathrm{SD}(q_c^U)$ across $1{,}133$ days on 16 States RKI (Proposition~\ref{M-prop:stability} and Remark~\ref{M-rem:damping}). Companion-matrix spectral-radius limits on Eq.~\eqref{M-eq:dist-lag-lin}: Delayed $\eta_{\mathrm{crit}}^{\mathrm{Delay}} = "
+        + f"{bw05['eta_crit_delayed']:.3f}$ (bandwidth $0.05$; $[{bw10['eta_crit_delayed']:.3f}, {bw03['eta_crit_delayed']:.3f}]$ across $\\mathrm{{bw}} \\in [0.03, 0.10]$) vs.\\ ET-ACI $\\eta_{{\\mathrm{{crit}}}}^{{\\mathrm{{ET}}}} = {bw05['eta_crit_et']:.3f}$ ($[{bw05['eta_crit_et']:.3f}, {bw10['eta_crit_et']:.3f}]$, $3.6$--$4.1\\times$ higher). Realized Proposition~1 Part~2 bounds (no saturation assumption): ${diag05['prop1_realized_bound']:.3f}$ vs.\\ worst-case ${diag05['prop1_worst_bound']:.3f}$ at $\\eta=0.05$ ($q_{{\\min}}$ hit rate ${100*diag05['hit_min_rate']:.2f}\\%$, $0$ at $\\eta=0.01$)." + r"}",
         r"\label{tab:s3_stability}",
         r"\begin{tabular}{@{}rrrrr@{}}",
         r"\toprule",

@@ -1,24 +1,29 @@
 \begin{table}[!tbp]
 \centering\footnotesize
-\setlength{\tabcolsep}{3.5pt}
-\caption{Two-sided 90\% interval sensitivity ($\alpha_U=\alpha_L=0.05$, $q_L \ge 0.02$) on 16-state RKI winter waves (Static: 94.0\%, $w_2=0.662$, IS90 $0.852$), one-sided causal \texttt{Nested-CV}, cross-lag backfill drop detector ($d \ge 4$, days $1$--$4$ triggers), and synthetic heavy downward-revision stress test ($35\%$ rows spiked $+18\%$ at lag $2$, removed at lag $10$).}
+\setlength{\tabcolsep}{3.2pt}
+\caption{Sensitivity, ablations, real epidemiological surge episodes, original-count Pinball, and out-of-sample backfill detector ROC on 16-state RKI and Puerto Rico Dengue.}
 \label{tab:s2_twosided}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}lrr@{}}
 \toprule
-Sensitivity / Setting & Delayed-ACI / Unreconciled & ET-ACI / Reconciled \\
+Sensitivity / Ablation / Episode & Comparator (\texttt{Delayed} / Baseline) & \texttt{ET-ACI} / Alternative \\
 \midrule
-Two-sided $\eta=0.01$ cov ($w_2$, IS90) & 93.7\% (0.674, 0.872) & 93.9\% (0.671, 0.864) \\
-Two-sided $\eta=0.02$ cov ($w_2$, IS90) & 92.7\% (0.674, 0.888) & 93.0\% (0.657, 0.863) \\
-Two-sided $\eta=0.05$ cov ($w_2$, IS90) & 90.5\% (0.751, 0.993) & 91.0\% (0.682, 0.904) \\
-Two-sided $\eta=0.10$ cov ($w_2$, IS90) & 87.8\% (0.937, 1.253) & 89.6\% (0.758, 1.008) \\
-Two-sided $\eta=0.15$ cov ($w_2$, IS90) & 86.8\% (1.284, 1.630) & 86.5\% (0.872, 1.197) \\
-Two-sided $\eta=0.20$ cov ($w_2$, IS90) & 84.7\% (1.475, 1.896) & 86.6\% (0.947, 1.254) \\
+Two-sided 90\% winter $\eta=0.01$ ($w_2$, IS90) & 93.7\% (0.674, 0.872) & 93.9\% (0.671, 0.864) \\
+Two-sided 90\% winter $\eta=0.05$ ($w_2$, IS90) & 90.5\% (0.751, 0.993) & 91.0\% (0.682, 0.904) \\
+Two-sided 90\% winter $\eta=0.10$ ($w_2$, IS90) & 87.8\% (0.937, 1.253) & 89.6\% (0.758, 1.008) \\
 \midrule
-One-sided Nested-CV cov ($q_U$, Pinball) & 88.7\% (0.182, 0.040) & 90.9\% (0.188, 0.036) \\
+Optimal $\eta=0.01$ 16 St.\ Overall ($w$, log pb) & 89.7\% (0.154, 0.0381) & 89.9\% (0.147, 0.0371) \\
+Online Nested-CV 16 St.\ Overall ($w$, log pb) & 89.0\% (0.161, 0.0402) & 89.8\% (0.156, 0.0380) \\
+Original-scale Pinball $\eta=0.05$ (16 St.\ Overall / Winter) & 19.70 / 30.93 & 11.57 / 17.81 \\
+Lag-0-only trigger ablation ($\eta=0.05$ Ov / Win log pb) & Lag-0 only: 89.6\% (0.0511 / 0.0530) & Full-lag ET: 89.9\% (0.0413 / 0.0402) \\
+$q$-DtACI learning-rate $l_w \in \{2, 10, 30\}$ cov (log pb) & Del: 92.9 / 89.1 / 87.2\% & ET: 93.8 (0.0420) / 92.1 (0.0412) / 91.0\% \\
+\midrule
+Real RKI Nov--Dec 2021 Delta/Omicron ($n=61$d, Stat: 73.9\%, pb 0.0458) & Del 0.01 / 0.05: 73.1 (0.0447) / 71.7\% (0.0586) & ET 0.01 / 0.05: 77.2 (0.0408) / 80.6\% (0.0448) \\
+Real RKI Sep--Oct 2022 Autumn ($n=47$d, Stat: 84.8\%, pb 0.0346) & Del 0.05 / PID: 87.2 (0.0530) / 84.4\% (0.0577) & ET 0.05 / NCV: 87.2 (0.0375) / 84.6\% (0.0348) \\
+Dengue EB-CL prior/win sens.\ ($w_1=0.5$ / $t_w=78$w High ET-DtACI) & Main ($0.7,1.5,52$): 86.5\% (0.122) & $w_1{=}0.5$: 86.8\%, $t_w{=}78$: 88.3\% \\
+\midrule
 Heavy downward-rev.\ stress ($\eta=0.05$, FTR 28.4\%) & Unrec: 92.3\% ($w=0.215$) & Rec: 90.5\% ($w=0.188$) \\
-Heavy downward-rev.\ stress ($\eta=0.10$, FTR 28.7\%) & Unrec: 92.4\% ($w=0.279$) & Rec: 90.5\% ($w=0.247$) \\
-Backfill drop detector ($d \ge 4$, days 1--4) & Freeze 5d / 7d: 72.5\% / 72.5\% & Shift +3d / Drift / Null FPR: 15.6\% / 16.2\% / 16.9\% \\
+Backfill drop detector (All / Holdout ROC-AUC 0.659) & Pure $r=0$ / 85\% Freeze: 72.5\% / 72.5\% & Shift +3d / Drift / Null FPR: 15.6\% / 16.2\% / 16.9\% \\
 \bottomrule
 \end{tabular}}
 \end{table}

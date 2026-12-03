@@ -1,7 +1,7 @@
 \begin{table}[!tbp]
 \centering\footnotesize
 \setlength{\tabcolsep}{2.2pt}
-\caption{Shift versus withholding dichotomy (14-day post-shock window $[t^*, t^*{+}13]$) at stable $\eta=0.05$ and parameter-free \texttt{DtACI}. Isolated RKI ($N=160$) and Continuous RKI (live for 60\,d pre-shock from non-overlapping calibration $[40, 111)$ with rolling \texttt{CL-7d}, updating strictly on lag-21 observed counts) include 10-date calendar-clustered 95\% CIs ($\Delta\mathrm{pb} = \mathrm{ET} - \mathrm{Del}$ at $\eta=0.05$).}
+\caption{Shift versus withholding dichotomy (14-day post-shock window $[t^*, t^*{+}13]$) at stable $\eta=0.05$ and \texttt{DtACI}. Under Isolated RKI ($N=160$, frozen point predictor on all rows including Stationary/Null), Wait-$D$ \texttt{Delayed-ACI} receives zero updates in $[t^*, t^*{+}13]$ and equals \texttt{Static}. Continuous RKI runs live for 60\,d pre-shock from calibration $[40, 111)$. Intervals are 10-date calendar-clustered 95\% CIs ($\Delta\mathrm{pb} = \mathrm{ET} - \mathrm{Del}$ at $\eta=0.05$).}
 \label{tab:dichotomy}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}llrrrrr@{}}
@@ -12,9 +12,10 @@ RKI Iso & Shift: +3d Step & 18.4\% / 25.9\% & 2\,d (1.80) & 0.493/0.410 (+16.8\%
 RKI Iso & Shift: +5d Step & 13.0\% / 13.8\% & 2\,d (3.19) & 1.038/0.934 (+10.0\%) & [-0.123, -0.084] & 1.038/0.719 (+30.7\%) \\
 RKI Iso & Shift: +4d Smooth Drift & 44.2\% / 46.9\% & 3\,d (1.38) & 0.222/0.198 (+10.8\%) & [-0.031, -0.017] & 0.222/0.158 (+28.6\%) \\
 RKI Iso & Mixed: +3d Step + 5d Freeze & 14.1\% / 23.1\% & 2\,d (2.03) & 0.623/0.521 (+16.3\%) & [-0.119, -0.081] & 0.623/0.379 (+39.2\%) \\
+RKI Iso & Withholding: 5d Freeze (100\%, $r=0$) & 64.9\% / 68.9\% & 3\,d (1.85) & 0.282/0.289 (-2.5\%) & [+0.005, +0.008] & 0.282/0.318 (-12.7\%) \\
 RKI Iso & Withholding: 5d Freeze (85\%) & 65.3\% / 69.2\% & 3\,d (1.69) & 0.223/0.230 (-3.1\%) & [+0.005, +0.008] & 0.223/0.258 (-15.9\%) \\
 RKI Iso & Withholding: 7d Freeze (85\%) & 52.7\% / 56.3\% & 4\,d (2.44) & 0.424/0.432 (-1.9\%) & [+0.006, +0.009] & 0.424/0.460 (-8.5\%) \\
-RKI Iso & Stationary/Null & 92.4\% / 92.8\% & 9\,d (1.07) & 0.036/0.036 (-0.1\%) & [-0.000, +0.001] & 0.036/0.036 (-2.3\%) \\
+RKI Iso & Stationary/Null & 92.1\% / 92.3\% & 9\,d (1.08) & 0.036/0.036 (-0.1\%) & [-0.000, +0.001] & 0.036/0.037 (-2.5\%) \\
 \addlinespace
 RKI Cont & Shift: +3d Step & 16.1\% / 25.7\% & 2\,d (1.84) & 0.494/0.412 (+16.5\%) & [-0.114, -0.049] & 0.402/0.354 (+11.8\%) \\
 RKI Cont & Shift: +5d Step & 11.5\% / 13.7\% & 2\,d (3.28) & 1.032/0.936 (+9.3\%) & [-0.138, -0.055] & 0.929/0.853 (+8.2\%) \\

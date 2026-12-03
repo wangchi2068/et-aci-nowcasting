@@ -16,7 +16,7 @@ Work consistently in $(s_{t,k}, S_t^{(D)})$ notation matching~\eqref{M-eq:et-aci
 \[
   \left|\eta\sum_{t \in \mathcal{S}_T}(\mathrm{err}_t^{\mathrm{ET}} - \alpha)\right| \le |q_{T+1}^{\mathrm{ET}} - q_1^{\mathrm{ET}}| + \sum_{c \in \mathcal{C}_{\mathrm{clip}}} |\delta_c^{\mathrm{clip}}| + \eta N_{\mathrm{false}},
 \]
-where $\mathcal{S}_T$ contains $[1, T-D]$ and leaves at most $D$ indices open. Bounding $|q_{T+1}^{\mathrm{ET}} - q_1^{\mathrm{ET}}| \le q_{\max} - q_{\min}$ gives both inequalities in Part 2.
+where $\mathcal{S}_T$ contains $[1, T-D]$ and leaves at most $D$ indices open. Keeping the realized endpoint displacement $|q_{T+1}^{\mathrm{ET}} - q_1^{\mathrm{ET}}|$ gives the first Part~2 inequality (requiring zero saturation assumption), and bounding it by $q_{\max} - q_{\min}$ gives the second.
 \end{proof}
 
 \subsection*{Proof of Lemma~\ref{M-lem:cert} (Certification Identity)}
@@ -57,7 +57,7 @@ Let $p_k(q) = \mathbb{P}(s_{t,k} > U_t(q))$ ($p_{-1} \equiv 0$, $p_D(q) = 1 - F_
 Differentiating with respect to each $q_{c-k} = q^* + \delta q_{c-k}$ using $p_k'(q^*) = -m_k$ ($m_D = m$) yields~\eqref{M-eq:dist-lag-lin} directly. Setting $m_0 = \dots = m_{D-1} = 0$ recovers the pure lag-$D$ equation; otherwise lag-$D$ gain drops to $\eta(m - (1-\alpha)m_{D-1})$ with total gain distributed over shorter lags $k < D$.
 \end{proof}
 
-\subsection*{Proof of Proposition~\ref{M-prop:lambda} (Covariance-Aware $\Lambda_t$ Error Decomposition)}
+\subsection*{Derivation of Remark~\ref{M-rem:lambda-decomp} (Covariance-Aware $\Lambda_t$ Variance Identity)}
 \begin{proof}
 Taking logarithms in~\eqref{M-eq:lambda-def} yields $e_{\Lambda,c} = e_{\mathrm{num},c} - e_{\mathrm{den},c}$, whose variance is identically $\mathrm{Var}(e_{\mathrm{num},c}) + \mathrm{Var}(e_{\mathrm{den},c}) - 2\,\mathrm{Cov}(e_{\mathrm{num},c}, e_{\mathrm{den},c})$. Exchanging summation order in $\Omega_c = \sum_{u=0}^{6}\sum_{g=1}^{14} w_g N_{c-u-g}$ with substitution $h = u + g \in [1, 20]$ yields $\Omega_c = \sum_{h=1}^{20} \tilde{w}_h N_{c-h}$ where $\tilde{w}_h = \sum_{u=\max(0,h-14)}^{\min(6,h-1)} w_{h-u}$, with mean lag $\mathbb{E}_{\tilde{w}}[h] = \frac{1}{7}\sum_{u=0}^6 u + \sum_{g=1}^{14} g w_g = 3.0 + 4.781 = 7.78$\,d. Finally, $S_c / \Omega_c \le U_c^S / \hat{\Omega}_c \iff S_c / U_c^S \le \Omega_c / \hat{\Omega}_c$, which depends on the uncalibrated ratio $\Omega_c / \hat{\Omega}_c$ and lacks a distribution-free coverage guarantee.
 \end{proof}

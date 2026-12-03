@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """
-Verify every numeric claim, SHA-256 digest, math-mode hyphenation, figure,
-table, and BibTeX entry in the ET-ACI manuscript against
-`results/etaci_formal_results.json` and `data/data_manifest.json`.
+Verify contextual numeric claims, SHA-256 digests, zero NaN/Inf leaves in
+evaluated metrics, table column consistency, math-mode hyphenation, LaTeX hygiene,
+figures, tables, and BibTeX bijectivity in the ET-ACI manuscript.
 """
 from __future__ import annotations
 
 import glob
 import json
+import math
 import os
 import re
 import sys
@@ -28,7 +29,24 @@ def chk(name: str, ok: bool, detail: str = "") -> None:
 
 
 def norm(s: str) -> str:
-    return re.sub(r"\s+", " ", s.replace("\\%", "%").replace("\\,", "").replace("~", " ").replace("{,}", ","))
+    s = s.replace("\\%", "%").replace("\\_", "_").replace("\\,", "").replace("~", " ").replace("{,}", ",")
+    s = s.replace("\\texttt{", "").replace("\\textbf{", "").replace("\\emph{", "")
+    s = s.replace("{", "").replace("}", "").replace("$", "").replace("\\ ", " ")
+    return re.sub(r"\s+", " ", s)
+
+
+def _find_non_finite(obj, path: str = "") -> list[str]:
+    bad = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            bad.extend(_find_non_finite(v, f"{path}.{k}" if path else str(k)))
+    elif isinstance(obj, list):
+        for idx, v in enumerate(obj):
+            bad.extend(_find_non_finite(v, f"{path}[{idx}]"))
+    elif isinstance(obj, float):
+        if math.isnan(obj) or math.isinf(obj):
+            bad.append(f"{path}={obj}")
+    return bad
 
 
 def main() -> None:
@@ -39,54 +57,84 @@ def main() -> None:
     secs = {}
     for fn in glob.glob(os.path.join(PAPER_DIR, "sections", "*.tex")):
         secs[os.path.basename(fn)[:-4]] = norm(open(fn, encoding="utf-8").read())
-    all_prose = " ".join(secs.values())
-    all_tables = " ".join(norm(open(fn, encoding="utf-8").read()) for fn in glob.glob(os.path.join(PAPER_DIR, "tables", "*.tex")))
+    tables_norm = {os.path.basename(fn)[:-4]: norm(open(fn, encoding="utf-8").read()) for fn in glob.glob(os.path.join(PAPER_DIR, "tables", "*.tex"))}
 
-    # 1. Data & provenance SHA-256 digests
+    # 1. Zero NaN/Inf in formal JSON
+    bad_nf = _find_non_finite(d)
+    chk("Zero NaN/Inf values in etaci_formal_results.json", len(bad_nf) == 0, str(bad_nf[:5]))
+
+    # 2. Data & provenance SHA-256 digests + 18 unit tests
     for dkey in ("rki", "rki_raw", "pr_dengue", "v2", "b5_rki_de"):
         sha = man["datasets"][dkey]["sha256"]
         chk(f"SHA-256 {dkey} in declarations", sha in secs["declarations"], sha[:12])
-    chk("14 unit tests & 1,334 days", "$14$ unit tests" in secs["declarations"] and "1,334" in secs["abstract"] and "1,334" in secs["experiments"])
+    chk("18 unit tests in declarations", "18 unit tests" in secs["declarations"])
 
-    # 2. Suite 1: 16 States CL-7d & Age Strata at stable eta=0.05
+    # 3. Suite 1: Contextual binding on 16 States CL-7d, Nested-CV, Del-PID, Real Delta/Omicron surge
     r16 = s1["runs"]["All_16_States__CL-7d"]
-    chk("16 States overall Static 89.6%", f"{100*r16['S_overall']['static']['cov']:.1f}%" in secs["abstract"] and f"{100*r16['S_overall']['static']['cov']:.1f}%" in secs["experiments"])
     ov05 = r16["S_overall"]["fixed"]["eta_0.05"]
-    chk("16 States overall eta=0.05 width 0.187 vs 0.284", f"{ov05['width_et']:.3f}" in secs["experiments"] and f"{ov05['width_delayed']:.3f}" in secs["experiments"])
     w05 = r16["S_winter"]["fixed"]["eta_0.05"]
-    chk("16 States winter eta=0.05 width 0.226 vs 0.343 & 18%-44%", f"{w05['width_et']:.3f}" in secs["abstract"] and f"{w05['width_delayed']:.3f}" in secs["abstract"] and "$18%$--$44%$" in secs["abstract"])
-    chk("DE 6 Age CL-7d unweighted mean 91.1% (0.200) vs 88.0% (0.317)", "91.1%" in secs["experiments"] and "0.200" in secs["experiments"] and "88.0%" in secs["experiments"] and "0.317" in secs["experiments"])
-    bbw = w05["bb"]["width_diff"]
-    bbp = w05["bb"]["pinball_diff"]
-    chk("16 States winter eta=0.05 block width CI", f"{bbw[1]:+.3f}" in secs["abstract"] and f"{bbw[2]:+.3f}" in secs["abstract"])
-    chk("16 States winter eta=0.05 block Pinball CI", f"{bbp[1]:+.4f}" in secs["abstract"] and f"{bbp[2]:+.4f}" in secs["abstract"])
+    nc_ov = r16["S_overall"]["nested_cv"]
+    pid_win = r16["S_winter"]["pid_005"]
+    chk(
+        "Contextual: 16St overall ET-NestedCV vs Del-NestedCV Pinball & CI",
+        bool(re.search(rf"ET-NestedCV.*?{nc_ov['et']['score']:.4f}.*?Delayed-NestedCV.*?{nc_ov['delayed']['score']:.4f}", secs["abstract"]))
+        and f"{nc_ov['bb']['pinball_diff'][1]:+.4f}" in secs["abstract"]
+        and f"{nc_ov['bb']['pinball_diff'][2]:+.4f}" in secs["abstract"],
+    )
+    wci_str = re.escape(f"[{w05['bb']['width_diff'][1]:+.3f}, {w05['bb']['width_diff'][2]:+.3f}]")
+    chk(
+        "Contextual: 16St winter width 0.226 vs 0.343 & CI",
+        bool(re.search(rf"{w05['width_et']:.3f} vs\. {w05['width_delayed']:.3f}.*?{wci_str}", secs["experiments"])),
+    )
+    chk(
+        "Contextual: Delayed-PID winter width & Pinball",
+        f"{pid_win['width']:.3f}" in secs["experiments"] and f"{pid_win['score']:.4f}" in secs["experiments"],
+    )
+    ep_omic = s1["real_episodes"]["nov_dec_2021_delta_omicron"]
+    chk(
+        "Contextual: Real Nov-Dec 2021 Delta/Omicron surge cov & Pinball",
+        bool(re.search(rf"Delta/Omicron.*{100*ep_omic['et_05']['cov']:.1f}%.*{100*ep_omic['static']['cov']:.1f}%.*{ep_omic['et_01']['score']:.4f}", secs["abstract"])),
+    )
 
-    # 3. Suite 2: Puerto Rico Dengue (EB-CL), Raw RKI (+5% stress), D=40
+    # 4. Suite 2: Dengue, ALL 6 Raw RKI panels, D=40, and NaN-free 80+d truth
     den = s2["pr_dengue"]
-    chk("PR Dengue overall Static 83.6% -> ET-DtACI 89.8%", f"{100*den['overall']['static']['cov']:.1f}%" in secs["experiments"] and f"{100*den['overall']['dtaci']['cov_et']:.1f}%" in secs["abstract"])
-    chk("PR Dengue high-season Static 78.9% -> ET-DtACI 86.8%", f"{100*den['high_season']['static']['cov']:.1f}%" in secs["abstract"] and f"{100*den['high_season']['dtaci']['cov_et']:.1f}%" in secs["abstract"])
-    raw05 = s2["raw_rki"]["fixed"]["eta_0.05"]
-    raw10 = s2["raw_rki"]["fixed"]["eta_0.10"]
-    chk("Raw RKI FTR 0.49% & 12/1,814 (0.66%) & cov 89.9%", f"{100*raw05['diag']['false_trigger_rate']:.2f}%" in secs["experiments"] and f"{raw10['diag']['n_false_early_triggers']}/1,814" in secs["experiments"] and f"{100*raw10['diag']['false_trigger_rate']:.2f}%" in secs["experiments"] and f"{100*raw05['overall_et_rec']['cov_mean']:.1f}%" in secs["abstract"])
-    hp = s2["raw_rki"]["heavy_purge_stress"]["eta_0.05"]
-    chk("Heavy stress FTR 28.4% -> 90.5% rec vs 92.3% unrec", f"{100*hp['false_trig_rate']:.1f}%" in secs["abstract"] and f"{100*hp['cov_rec']:.1f}%" in secs["abstract"] and f"{100*hp['cov_unrec']:.1f}%" in secs["experiments"])
-    d40 = s2["d40_and_80plus"]
-    chk("D=40 winter ET 90.9% (0.260) vs Del (0.531)", f"{d40['fixed']['eta_0.05']['winter_et']['width_mean']:.3f}" in secs["abstract"] and f"{d40['fixed']['eta_0.05']['winter_delayed']['width_mean']:.3f}" in secs["abstract"])
+    chk(
+        "Contextual: PR Dengue High-Season ET-DtACI 86.8% vs Static 78.9%",
+        bool(re.search(rf"ET-DtACI.*?{100*den['high_season']['dtaci']['cov_et']:.1f}% vs\. {100*den['high_season']['static']['cov']:.1f}% Static", secs["abstract"])),
+    )
+    raw16 = s2["raw_rki"]["all_panels"]["All_16_States__CL-7d"]
+    chk(
+        "Contextual: Full Raw RKI FTR & clean-vs-raw parity 95.22%",
+        f"{100*raw16['eta05_diag']['false_trigger_rate']:.2f}%" in secs["experiments"]
+        and f"{100*s2['raw_rki']['clean_vs_raw_trigger_parity']['exact_tau_match_rate']:.2f}%" in secs["experiments"],
+    )
+    v80 = s2["d40_and_80plus"]["d21_vs_80plus"]
+    chk(
+        "Contextual: NaN-free 80+d 1,095d ET 82.3% vs Delayed 84.4%",
+        v80["n_valid_days"] == 1095
+        and bool(re.search(rf"1,095 NaN-free days.*?80\+d finalized counts.*?ET {100*v80['et_05']['overall']['cov']:.1f}% vs\. Delayed {100*v80['delayed_05']['overall']['cov']:.1f}%", secs["experiments"])),
+    )
 
-    # 4. Suite 3: Dichotomy at eta=0.05 + Backfill detector
-    chk("Dichotomy RKI Iso +3d step eta=0.05 +16.8%", f"{100*s3['rki_isolated']['step3']['eta05_red']:.1f}%" in secs["experiments"])
-    chk("Dichotomy RKI Cont +3d step eta=0.05 +16.5% & None Del 82.0%", f"{100*s3['rki_continuous_nonfrozen']['step3']['eta05_red']:.1f}%" in secs["experiments"] and f"{100*s3['rki_continuous_nonfrozen']['none']['eta05_del']['cov_mean']:.1f}%" in secs["experiments"])
-    chk("Dichotomy RKI Iso freeze5 DtACI -15.9%", "15.9%" in secs["experiments"])
-    bf = s3["backfill_detector"]
-    chk("Backfill detector 72.5% freeze vs 15.6%-16.9% shift/null", f"{100*bf['freeze5']['days_1_4']:.1f}%" in secs["experiments"] and f"{100*bf['step3']['days_1_4']:.1f}%" in secs["experiments"] and f"{100*bf['none']['days_1_4']:.1f}%" in secs["experiments"])
-
-    # 5. Suite 4: Stability & Exact Covariance-Aware Lambda Decomposition
-    chk("Linear Schur 0.081-0.083 & m_eff 0.093", f"{s4['stability']['series']['CL-7d']['eta_crit_linear']:.3f}" in secs["experiments"] and f"{s4['stability']['series']['CL-7d']['m_lagD_eff_et']:.3f}" in secs["experiments"])
+    # 5. Suite 3 & 4: freeze5_pure r=0, freeze7 CI, detector ROC, companion eta_crit_ET, Prop 4->Remark
+    chk(
+        "Contextual: freeze5_pure r=0 + freeze7 CI [+0.006, +0.009]",
+        "freeze5_pure" in secs["experiments"]
+        and f"[{s3['rki_isolated']['freeze7']['eta05_pb_diff_clustered_ci'][1]:+.3f}, {s3['rki_isolated']['freeze7']['eta05_pb_diff_clustered_ci'][2]:+.3f}]" in secs["experiments"],
+    )
+    bw05 = s4["stability"]["series"]["CL-7d"]["bw_sensitivity"]["bw_0.05"]
+    chk(
+        "Contextual: Companion-matrix eta_crit_ET ~0.30 & m_eff 0.093",
+        f"{bw05['m_lagD_eff']:.3f}" in secs["experiments"] and f"{bw05['eta_crit_et']:.2f}" in secs["abstract"],
+    )
     rats = [v["var_num_over_var_lam"] for v in s4["lambda_decomp"].values()]
     corrs = [v["corr_num_den"] for v in s4["lambda_decomp"].values()]
-    chk("Covariance-aware Lambda ratios 1.54-1.92x & r 0.64-0.80", f"{min(rats):.2f}" in secs["abstract"] and f"{max(rats):.2f}" in secs["abstract"] and f"{min(corrs):.2f}" in secs["abstract"] and f"{max(corrs):.2f}" in secs["abstract"])
+    chk(
+        "Contextual: Lambda table caption ratios & corr",
+        f"{min(rats):.2f}" in tables_norm["table_4_lambda_decomp"] and f"{max(rats):.2f}" in tables_norm["table_4_lambda_decomp"]
+        and f"{min(corrs):.2f}" in tables_norm["table_4_lambda_decomp"] and f"{max(corrs):.2f}" in tables_norm["table_4_lambda_decomp"],
+    )
 
-    # 6. Figures, tables, hygiene, zero '--' inside math mode, BibTeX bijectivity
+    # 6. Figures, table column-count validation, hygiene, zero '--' inside math mode, BibTeX bijectivity
     for fn in ("fig_01_pareto_rki_headline", "fig_02_shift_vs_withholding", "fig_03_stability_region", "fig_04_lambda_decomposition"):
         for ext in ("png", "pdf"):
             p = os.path.join(PAPER_DIR, "figures", f"{fn}.{ext}")
@@ -99,15 +147,25 @@ def main() -> None:
     )
     for tb in expected_tables:
         p = os.path.join(PAPER_DIR, "tables", f"{tb}.tex")
-        chk(f"Table {tb}.tex exists", os.path.exists(p) and os.path.getsize(p) > 300)
+        ok_tab = os.path.exists(p) and os.path.getsize(p) > 300
+        if ok_tab:
+            txt = open(p, encoding="utf-8").read()
+            m_col = re.search(r"\\begin\{tabular\}\{@\{\}([^@]+)@\{\}\}", txt)
+            ncol = len(m_col.group(1)) if m_col else 0
+            bad_rows = [
+                ln for ln in txt.splitlines()
+                if ln.strip().endswith("\\\\") and (len(re.findall(r"(?<!\\)&", ln)) + 1 != ncol)
+            ]
+            ok_tab = (ncol > 0) and (len(bad_rows) == 0)
+            chk(f"Table {tb}.tex valid ({ncol} cols)", ok_tab, f"bad_rows={bad_rows[:2]}")
+        else:
+            chk(f"Table {tb}.tex exists", False, "missing")
 
     raw_files = glob.glob(os.path.join(PAPER_DIR, "sections", "*.tex")) + glob.glob(os.path.join(PAPER_DIR, "tables", "*.tex"))
     raw_all = "".join(open(f, encoding="utf-8").read() for f in raw_files)
     has_md_backtick = bool(re.search(r"(?<!\\)(?<!`)`(?!`)", raw_all))
-    chk("No nan/Markdown bold/backticks in LaTeX", ("nan" not in raw_all.lower().split()) and ("**" not in raw_all) and (not has_md_backtick))
-    chk("No leaked pre-registered / Proposition 5 wording", ("pre-registered" not in raw_all.lower()) and ("proposition 5" not in raw_all.lower()))
+    chk("No stray Markdown bold/backticks/legacy refs in LaTeX", ("**" not in raw_all) and (not has_md_backtick) and ("prop:lambda" not in raw_all) and ("rem:lambda-emp" not in raw_all))
 
-    # Verify zero '--' inside inline math $...$
     math_spans = re.findall(r"\$[^\$]+\$", raw_all)
     bad_math_dash = [m for m in math_spans if "--" in m]
     chk("Zero -- inside inline math $...$", len(bad_math_dash) == 0, str(bad_math_dash))

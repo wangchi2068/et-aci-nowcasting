@@ -64,6 +64,8 @@ def load_rki_raw() -> dict:
         "states_00plus": d["states_00plus"].astype(np.float64),
         "states_final_80plus": d["states_final_80plus"].astype(np.float64),
         "state_names": d["state_names"].astype(str).tolist(),
+        "de_ages": d["de_ages"].astype(np.float64),
+        "age_names": d["age_names"].astype(str).tolist(),
         "dow": d["dow"].astype(np.int64),
         "dates": d["dates"].astype(str),
         "de_d40": d["de_d40"].astype(np.float64),
@@ -142,13 +144,15 @@ def inject_shock(
                 shifted[:, k0 + 1 :] += part1[:, : H - k0]
                 y_ov[:, t] += part1[:, H - k0 :].sum(axis=1)
             Y[:, t, :] = shifted
+    elif kind == "freeze5_pure":
+        apply_freeze(5, retention=0.0)
     elif kind == "freeze5":
-        apply_freeze(5)
+        apply_freeze(5, retention=0.15)
     elif kind == "freeze7":
-        apply_freeze(7)
+        apply_freeze(7, retention=0.15)
     elif kind == "step3_freeze5":
         apply_step(3)
-        apply_freeze(5)
+        apply_freeze(5, retention=0.15)
     else:
         raise ValueError(f"Unknown shock kind: {kind}")
 

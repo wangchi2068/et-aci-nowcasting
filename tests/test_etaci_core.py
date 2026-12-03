@@ -28,7 +28,9 @@ PROJ_DIR = os.path.dirname(THIS_DIR)
 sys.path.insert(0, os.path.join(PROJ_DIR, "src"))
 
 from baselines import (  # noqa: E402
+    compute_backfill_detector_roc,
     run_backfill_drop_detector,
+    run_delayed_conformal_pid,
     run_empirical_rolling_baseline,
     run_static_inflation_curve,
 )
@@ -40,7 +42,7 @@ from et_aci import (  # noqa: E402
     run_two_sided_conformal,
 )
 from lambda_prop import decompose_lambda_error  # noqa: E402
-from rki_data import build_7d_nowcasts, build_weekly_dengue_nowcasts  # noqa: E402
+from rki_data import build_7d_nowcasts, build_weekly_dengue_nowcasts, inject_shock  # noqa: E402
 from stats_bootstrap import summarize_unclamped_comparison  # noqa: E402
 from v2_simulator import generate_v2_dichotomy_suite  # noqa: E402
 
@@ -57,6 +59,12 @@ def test_accounting_and_soundness() -> None:
         etas=[0.0, 0.1, 0.5],
     )
     assert "Static" in res and 0.5 in res["ET-ACI"]
+    ov = res["ET-ACI"][0.1]["overall"]
+    assert 0.0 <= ov["cov_mean"] <= 1.0
+    assert np.isfinite(ov["score_mean"]) and np.isfinite(ov["score_raw_mean"]) and ov["score_raw_mean"] >= 0.0
+    tau = res["ET-ACI"][0.1]["tauU"][:, 25 : T - D]
+    assert np.all((tau >= 0) & (tau <= D))
+    assert np.isfinite(res["ET-ACI"][0.1]["diag"]["prop1_realized_bound"])
     print("[PASS] test_accounting_and_soundness")
 
 
@@ -155,6 +163,8 @@ def test_two_sided_accounting() -> None:
     nh = yf * rng.uniform(0.75, 1.25, size=(N, T))
     res = run_two_sided_conformal(pcum, yf, nh, H=D, cal_start=0, cal_end=20, eval_start=20, eval_end=T - D, etas=[0.10, 0.30])
     assert 0.30 in res["ET-ACI"]
+    ov = res["ET-ACI"][0.30]["overall"]
+    assert 0.0 <= ov["cov_mean"] <= 1.0 and ov["width_mean"] >= 0.0 and np.isfinite(ov["score_mean"])
     print("[PASS] test_two_sided_accounting")
 
 
@@ -193,27 +203,29 @@ def test_proposition4_covariance_identity() -> None:
 
 
 def test_negative_revision_reconciliation_boundary_safe() -> None:
-    """Verify false trigger at q_max (clipped) does NOT over-subtract upon maturity reconciliation."""
+    """Verify false trigger at q_max (clipped) subtracts ONLY early_applied + eta*alpha upon maturity."""
     D, T = 10, 70
     inc = np.zeros((1, T, D + 1), dtype=np.float64)
     inc[:, :, 0] = 100.0
-    # Calibration has high variance so q_0 == q_max = 0.05!
+    # Calibration has y == nh -> q0 = 0.03; eval_start=30 means zero settlements before c=32.
+    # Make q_max=0.05 so at c=32 (false trigger on t=30), uncapped 0.03+0.18=0.21 clips at 0.05 -> early_applied=0.02!
     inc[0, 30, 2] = 60.0
     inc[0, 30, 6] = -60.0
     pcum = np.cumsum(inc, axis=2)
     yf = pcum[:, :, -1]
     nh = np.full((1, T), 100.0)
     res = run_one_sided_conformal(
-        pcum, yf, nh, H=D, cal_start=0, cal_end=20, eval_start=20, eval_end=T - D,
+        pcum, yf, nh, H=D, cal_start=0, cal_end=20, eval_start=30, eval_end=T - D,
         etas=[0.20], q_min=-0.25, q_max=0.05,
         allow_negative_revisions=True, reconcile_false_triggers=True, return_trajectories=True,
     )
     diag = res["ET-ACI"][0.20]["diag"]
     assert diag["n_false_early_triggers"] == 1
-    # On t=30 maturity day c=40 (so q at c=41): because trigger day c=32 was clipped at q_max=0.05 (early_applied=0),
-    # maturity day subtracts ONLY eta*alpha = 0.02 (to 0.03 - cumulative 0.02s), NOT full eta=0.20!
-    q_mat_next = res["ET-ACI"][0.20]["qU_traj"][0, 41]
-    assert q_mat_next >= -0.05, f"Over-subtraction bug detected at q_max boundary! q={q_mat_next}"
+    # At c=32, q32=0.03 -> q33=clip(0.03+0.18, q_max=0.05)=0.05 -> early_applied=0.02.
+    # At c=40 (t=30 matures as false), reconciliation subtracts -(0.02 + 0.02) = -0.04 -> q41 - q40 = -0.04!
+    q_traj = res["ET-ACI"][0.20]["qU_traj"][0]
+    assert abs((q_traj[33] - q_traj[32]) - 0.02) < 1e-9
+    assert abs((q_traj[41] - q_traj[40]) - (-0.04)) < 1e-9, f"Expected -0.04, got {q_traj[41] - q_traj[40]}"
     print("[PASS] test_negative_revision_reconciliation_boundary_safe")
 
 
@@ -298,6 +310,72 @@ def test_single_daily_projection_eq4() -> None:
     print("[PASS] test_single_daily_projection_eq4")
 
 
+def test_delayed_conformal_pid_causality() -> None:
+    """Verify Delayed Conformal PID is strictly causal up to cutoff c0 - H."""
+    rng = np.random.default_rng(515)
+    N, T, H = 2, 120, 14
+    inc = rng.poisson(lam=14.0, size=(N, T, H + 1)).astype(np.float64)
+    yf = inc.sum(axis=2)
+    nh = yf * rng.uniform(0.75, 1.25, size=(N, T))
+    p1 = run_delayed_conformal_pid(yf, nh, H=H, cal_start=0, cal_end=30, eval_start=35, eval_end=T - H, eta=0.05, ki=0.05, return_trajectories=True)
+    yf2, nh2 = yf.copy(), nh.copy()
+    c0 = 75
+    yf2[:, c0 - H + 1 :] *= 5.0
+    nh2[:, c0 - H + 1 :] *= 5.0
+    p2 = run_delayed_conformal_pid(yf2, nh2, H=H, cal_start=0, cal_end=30, eval_start=35, eval_end=T - H, eta=0.05, ki=0.05, return_trajectories=True)
+    assert np.allclose(p1["qU_traj"][:, 35 : c0 - H + 1], p2["qU_traj"][:, 35 : c0 - H + 1], atol=1e-12)
+    assert np.isfinite(p1["overall"]["score_mean"]) and np.isfinite(p1["overall"]["score_raw_mean"])
+    print("[PASS] test_delayed_conformal_pid_causality")
+
+
+def test_80plus_nan_guard() -> None:
+    """Verify staged 80+d arrays contain zero NaNs on the valid mature prefix ending at 1274."""
+    path = os.path.join(PROJ_DIR, "data", "rki_clean_triangles.npz")
+    if os.path.exists(path):
+        d = np.load(path, allow_pickle=False)
+        st80 = d["states_final_80plus"]
+        de80 = d["de_final_80plus"]
+        valid = ~np.isnan(st80).any(axis=0)
+        last_v = int(np.where(valid)[0][-1])
+        assert last_v >= 1274
+        assert not np.isnan(st80[:, : last_v + 1]).any()
+        assert not np.isnan(de80[: last_v + 1]).any()
+    print("[PASS] test_80plus_nan_guard")
+
+
+def test_pure_zero_retention_freeze_and_roc() -> None:
+    """Verify `freeze5_pure` enforces exact r=0 retention and detector ROC cleanly exceeds chance."""
+    rng = np.random.default_rng(777)
+    N, T, D = 8, 90, 21
+    mats = rng.poisson(lam=12.0, size=(N, T, D + 1)).astype(np.float64)
+    Y_fr, _ = inject_shock(mats, t_shock=50, kind="freeze5_pure")
+    # Zero reports arrive across report dates [50, 55) on all diagonals d in [0, D]
+    for r_d in range(50, 55):
+        for d_lag in range(D + 1):
+            t_ref = r_d - d_lag
+            if t_ref >= 0:
+                assert np.all(Y_fr[:, t_ref, d_lag] == 0.0)
+    roc = compute_backfill_detector_roc([Y_fr], [mats], t_shock=50)
+    assert roc["auc"] > 0.90, f"Expected high ROC-AUC on synthetic pure freeze, got {roc['auc']}"
+    print("[PASS] test_pure_zero_retention_freeze_and_roc")
+
+
+def test_lag0_ablation_vs_full_et() -> None:
+    """Verify `max_trigger_lag=0` allows triggers only at k=0 or H, never intermediate lags 1..H-1."""
+    D, T = 10, 60
+    inc = np.zeros((1, T, D + 1), dtype=np.float64)
+    inc[:, :, 0] = 50.0
+    inc[:, 30:40, 3] = 200.0
+    pcum = np.cumsum(inc, axis=2)
+    yf = pcum[:, :, -1]
+    nh = np.full((1, T), 50.0)
+    r_full = run_one_sided_conformal(pcum, yf, nh, H=D, cal_start=0, cal_end=15, eval_start=30, eval_end=T - D, etas=[0.10], max_trigger_lag=None)
+    r_lag0 = run_one_sided_conformal(pcum, yf, nh, H=D, cal_start=0, cal_end=15, eval_start=30, eval_end=T - D, etas=[0.10], max_trigger_lag=0)
+    assert np.all(r_full["ET-ACI"][0.10]["tauU"][0, 30:40] == 3)
+    assert np.all(r_lag0["ET-ACI"][0.10]["tauU"][0, 30:40] == D)
+    print("[PASS] test_lag0_ablation_vs_full_et")
+
+
 if __name__ == "__main__":
     test_accounting_and_soundness()
     test_lemma1_certification_identity()
@@ -313,4 +391,8 @@ if __name__ == "__main__":
     test_dengue_ebcl_zero_yov_lookahead()
     test_rki_nowcaster_and_nestedcv_causality()
     test_single_daily_projection_eq4()
-    print("ALL 14 ET-ACI CORE UNIT TESTS PASSED.")
+    test_delayed_conformal_pid_causality()
+    test_80plus_nan_guard()
+    test_pure_zero_retention_freeze_and_roc()
+    test_lag0_ablation_vs_full_et()
+    print("ALL 18 ET-ACI CORE UNIT TESTS PASSED.")

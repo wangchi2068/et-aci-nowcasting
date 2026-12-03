@@ -1,8 +1,8 @@
 """
 Core Early-Trigger Reconciled Adaptive Conformal Inference (ET-ACI) engine:
   1. Single-step-size one-sided `run_one_sided_conformal` (`Static`, `Delayed-ACI`, `ET-ACI`)
-  2. Parameter-free multi-expert exponential-weights mixture `run_dtaci_conformal`
-     (`Delayed-DtACI` vs `ET-DtACI`, Gibbs & Candès 2024 aggregation)
+  2. Quantile-space multi-expert exponential-weights mixture `run_dtaci_conformal`
+     (`Delayed-DtACI` vs `ET-DtACI`, adapted in quantile space from Gibbs & Candès 2024)
   3. Causal online Nested-CV step-size selector `run_nested_cv_conformal`
   4. Two-sided floor-aware `run_two_sided_conformal` (sensitivity analysis)
 
@@ -11,6 +11,7 @@ Guarantees:
   - Exact separation of causal horizon-H observed feedback (`y_final`) from optional
     retrospective finalized evaluation truth (`y_eval`)
   - Exact `early_applied` tracking for boundary-safe negative-revision reconciliation
+  - Empirical Proposition 1 boundary diagnostics and original-scale + log1p Pinball scoring
 """
 from __future__ import annotations
 
@@ -45,6 +46,15 @@ def pinball_loss(y_true: np.ndarray, U: np.ndarray, alpha: float = ALPHA_DEFAULT
     return np.where(diff >= 0.0, q * diff, (q - 1.0) * diff)
 
 
+def pinball_loss_raw(y_true: np.ndarray, U: np.ndarray, alpha: float = ALPHA_DEFAULT) -> np.ndarray:
+    """Proper (1 - alpha) quantile Pinball loss on original count scale (lower is better)."""
+    yt = np.maximum(y_true, 0.0)
+    ut = np.maximum(U, 0.0)
+    diff = yt - ut
+    q = 1.0 - alpha
+    return np.where(diff >= 0.0, q * diff, (q - 1.0) * diff)
+
+
 def _interval_score(L: np.ndarray, U: np.ndarray, y_true: np.ndarray, alpha: float = ALPHA_DEFAULT) -> np.ndarray:
     yt = np.log1p(np.maximum(y_true, 0.0))
     lt = np.log1p(np.maximum(L, 0.0))
@@ -64,6 +74,7 @@ def _summarize_one_sided(
     U = np.expm1(log_nhat + qU_traj)
     cov = (y_score <= U).astype(np.float64)
     pb = pinball_loss(y_score, U, alpha=alpha)
+    pb_raw = pinball_loss_raw(y_score, U, alpha=alpha)
     q_slice = qU_traj[:, sl]
     margin_sd = float(np.mean(np.std(q_slice, axis=1)))
     out = {
@@ -71,9 +82,11 @@ def _summarize_one_sided(
             "cov": cov[:, sl],
             "width": q_slice,
             "score": pb[:, sl],
+            "score_raw": pb_raw[:, sl],
             "cov_mean": float(cov[:, sl].mean()),
             "width_mean": float(q_slice.mean()),
             "score_mean": float(pb[:, sl].mean()),
+            "score_raw_mean": float(pb_raw[:, sl].mean()),
             "margin_sd": margin_sd,
         },
         "windows": {},
@@ -82,18 +95,20 @@ def _summarize_one_sided(
         for wn, mk in window_masks.items():
             if int(mk.sum()) == 0:
                 out["windows"][wn] = {
-                    "cov": np.empty(0), "width": np.empty(0), "score": np.empty(0),
+                    "cov": np.empty(0), "width": np.empty(0), "score": np.empty(0), "score_raw": np.empty(0),
                     "cov_mean": float("nan"), "width_mean": float("nan"), "score_mean": float("nan"),
-                    "margin_sd": float("nan"), "n_points": 0,
+                    "score_raw_mean": float("nan"), "margin_sd": float("nan"), "n_points": 0,
                 }
             else:
                 out["windows"][wn] = {
                     "cov": cov[mk],
                     "width": qU_traj[mk],
                     "score": pb[mk],
+                    "score_raw": pb_raw[mk],
                     "cov_mean": float(cov[mk].mean()),
                     "width_mean": float(qU_traj[mk].mean()),
                     "score_mean": float(pb[mk].mean()),
+                    "score_raw_mean": float(pb_raw[mk].mean()),
                     "margin_sd": float(qU_traj[mk].std()),
                     "n_points": int(mk.sum()),
                 }
@@ -102,6 +117,7 @@ def _summarize_one_sided(
         out["U_traj"] = U
         out["cov_full"] = cov
         out["pb_full"] = pb
+        out["pb_raw_full"] = pb_raw
     return out
 
 
@@ -121,6 +137,7 @@ def _run_expert_trajectories(
     run_start: int | None = None,
     allow_negative_revisions: bool = False,
     reconcile_false_triggers: bool = True,
+    max_trigger_lag: int | None = None,
 ) -> tuple[np.ndarray, np.ndarray, dict]:
     """
     Run one causal expert trajectory using strictly lag-H observed outcomes `y_obs_H`
@@ -128,12 +145,25 @@ def _run_expert_trajectories(
     """
     rs = eval_start if run_start is None else int(run_start)
     assert rs <= eval_start
+    max_early_k = (H - 1) if max_trigger_lag is None else min(int(max_trigger_lag), H - 1)
     N, T, _ = partial_cum.shape
+    T_eval = max(eval_end - eval_start, 1)
     sl = slice(eval_start, eval_end)
     qU = np.full((N, T), q0_U, dtype=np.float64)
     cU = np.full(N, q0_U, dtype=np.float64)
     tauU = np.full((N, T), H, dtype=np.int64)
-    diag = {"n_early_triggers": 0, "n_false_early_triggers": 0, "false_trigger_rate": 0.0}
+    diag = {
+        "n_early_triggers": 0,
+        "n_false_early_triggers": 0,
+        "false_trigger_rate": 0.0,
+        "hit_min_rate": 0.0,
+        "hit_max_rate": 0.0,
+        "n_clipped_days_mean": 0.0,
+        "sum_abs_clip_slack_mean": 0.0,
+        "realized_endpoint_diff_mean": 0.0,
+        "prop1_worst_bound": float((q_max - q_min) / (eta_f * T_eval) + (2 * H + 1) / T_eval) if eta_f > 0 else None,
+        "prop1_realized_bound": None,
+    }
 
     if mode == "delayed":
         eU = np.zeros((N, T), dtype=np.float64)
@@ -144,6 +174,9 @@ def _run_expert_trajectories(
             ts = c - H
             if ts >= rs and eta_f > 0.0:
                 cU = np.clip(cU + eta_f * (eU[:, ts] - alpha), q_min, q_max)
+        q_sl = qU[:, sl]
+        diag["hit_min_rate"] = float((q_sl <= q_min + 1e-9).mean())
+        diag["hit_max_rate"] = float((q_sl >= q_max - 1e-9).mean())
         return qU, tauU, diag
 
     U_iss = np.zeros((N, T), dtype=np.float64)
@@ -153,6 +186,10 @@ def _run_expert_trajectories(
     settle_cnt = np.zeros((N, T), dtype=np.int64)
     n_early_eval = 0
     n_false_eval = 0
+    n_unreconciled_eval = 0
+    clip_days_eval = np.zeros(N, dtype=np.float64)
+    clip_slack_eval = np.zeros(N, dtype=np.float64)
+    q_end_eval = cU.copy()
 
     for c in range(rs, eval_end + H):
         if c < eval_end:
@@ -162,11 +199,13 @@ def _run_expert_trajectories(
         cU_prev = cU.copy()
         raw_net_sum = np.zeros(N, dtype=np.float64)
         day_early: list[tuple[int, np.ndarray, np.ndarray]] = []
+        false_day_mask = np.zeros(N, dtype=bool)
 
         for t in range(max(rs, c - H), min(eval_end - 1, c) + 1):
             k = c - t
             yk = partial_cum[:, t, k]
-            trig = (~settled[:, t]) & ((yk > U_iss[:, t]) | (k == H))
+            allow_early_here = (k <= max_early_k) and (k < H)
+            trig = (~settled[:, t]) & (((yk > U_iss[:, t]) & allow_early_here) | (k == H))
             if np.any(trig):
                 if k < H:
                     if not allow_negative_revisions:
@@ -186,13 +225,22 @@ def _run_expert_trajectories(
             if k == H and allow_negative_revisions:
                 false_t = early_trig[:, t] & (y_obs_H[:, t] <= U_iss[:, t])
                 if np.any(false_t):
+                    false_day_mask |= false_t
                     if eval_start <= t < eval_end:
                         n_false_eval += int(false_t.sum())
                     if reconcile_false_triggers and eta_f > 0.0:
                         raw_net_sum -= np.where(false_t, early_applied[:, t] + eta_f * alpha, 0.0)
+                    elif eval_start <= t < eval_end:
+                        n_unreconciled_eval += int(false_t.sum())
 
         if eta_f > 0.0:
-            cU = np.clip(cU_prev + raw_net_sum, q_min, q_max)
+            unclipped_next = cU_prev + raw_net_sum
+            cU = np.clip(unclipped_next, q_min, q_max)
+            slack = cU - unclipped_next
+            if eval_start <= c < eval_end:
+                clipped_here = np.abs(slack) > 1e-12
+                clip_days_eval += clipped_here.astype(np.float64)
+                clip_slack_eval += np.abs(slack)
             if day_early:
                 actual_shift = cU - cU_prev
                 tot_early = np.zeros(N, dtype=np.float64)
@@ -205,11 +253,26 @@ def _run_expert_trajectories(
                 )
                 for t_e, trg_e, up_e in day_early:
                     early_applied[trg_e, t_e] = (up_e * scale)[trg_e]
+        if c == eval_end - 1:
+            q_end_eval = cU.copy()
 
     assert np.all(settle_cnt[:, sl] == 1), "Accounting violation in ET expert"
+    q_sl = qU[:, sl]
+    ep_diff = float(np.mean(np.abs(q_end_eval - qU[:, eval_start])))
+    slack_mean = float(np.mean(clip_slack_eval))
+    n_false_net = float(n_unreconciled_eval / max(N, 1)) if not reconcile_false_triggers else 0.0
     diag["n_early_triggers"] = int(n_early_eval)
     diag["n_false_early_triggers"] = int(n_false_eval)
     diag["false_trigger_rate"] = float(n_false_eval / max(n_early_eval, 1))
+    diag["hit_min_rate"] = float((q_sl <= q_min + 1e-9).mean())
+    diag["hit_max_rate"] = float((q_sl >= q_max - 1e-9).mean())
+    diag["n_clipped_days_mean"] = float(np.mean(clip_days_eval))
+    diag["sum_abs_clip_slack_mean"] = slack_mean
+    diag["realized_endpoint_diff_mean"] = ep_diff
+    if eta_f > 0.0:
+        diag["prop1_realized_bound"] = float(
+            (ep_diff + slack_mean) / (eta_f * T_eval) + (H + n_false_net) / T_eval
+        )
     return qU, tauU, diag
 
 
@@ -232,6 +295,7 @@ def run_one_sided_conformal(
     allow_negative_revisions: bool = False,
     reconcile_false_triggers: bool = True,
     y_eval: np.ndarray | None = None,
+    max_trigger_lag: int | None = None,
 ) -> dict:
     """
     Run Static, Delayed-ACI, and ET-ACI across `etas`.
@@ -269,19 +333,23 @@ def run_one_sided_conformal(
 
     for eta in etas:
         ef = float(eta)
-        qU_d, _, _ = _run_expert_trajectories(
+        qU_d, _, diag_d = _run_expert_trajectories(
             partial_cum, y_final, log_nhat, q0_U, H, eval_start, eval_end, ef,
             "delayed", alpha, q_min, q_max, run_start=run_start,
             allow_negative_revisions=allow_negative_revisions,
             reconcile_false_triggers=reconcile_false_triggers,
+            max_trigger_lag=max_trigger_lag,
         )
-        res["Delayed-ACI"][ef] = _summarize_one_sided(qU_d, y_score, log_nhat, sl, alpha, window_masks, return_trajectories)
+        del_out = _summarize_one_sided(qU_d, y_score, log_nhat, sl, alpha, window_masks, return_trajectories)
+        del_out["diag"] = diag_d
+        res["Delayed-ACI"][ef] = del_out
 
         qU_e, tauU_e, diag_e = _run_expert_trajectories(
             partial_cum, y_final, log_nhat, q0_U, H, eval_start, eval_end, ef,
             "et", alpha, q_min, q_max, run_start=run_start,
             allow_negative_revisions=allow_negative_revisions,
             reconcile_false_triggers=reconcile_false_triggers,
+            max_trigger_lag=max_trigger_lag,
         )
         et_out = _summarize_one_sided(qU_e, y_score, log_nhat, sl, alpha, window_masks, return_trajectories)
         et_out["tauU"] = tauU_e
@@ -312,8 +380,12 @@ def run_dtaci_conformal(
     allow_negative_revisions: bool = False,
     reconcile_false_triggers: bool = True,
     y_eval: np.ndarray | None = None,
+    max_trigger_lag: int | None = None,
 ) -> dict:
-    """Parameter-free multi-expert mixture updating weights causally on `y_final` (lag-H)."""
+    """
+    Quantile-space exponential-weights multi-expert mixture updating weights causally
+    on lag-H Pinball losses of `y_final` (adapted in q-space from Gibbs & Candès 2024).
+    """
     rs = eval_start if run_start is None else int(run_start)
     N, T, Hp1 = partial_cum.shape
     assert Hp1 - 1 == H
@@ -380,6 +452,7 @@ def run_nested_cv_conformal(
     alpha: float = ALPHA_DEFAULT,
     q_min: float = Q_MIN_DEFAULT,
     q_max: float = Q_MAX_DEFAULT,
+    return_trajectories: bool = False,
     run_start: int | None = None,
     allow_negative_revisions: bool = False,
     y_eval: np.ndarray | None = None,
@@ -417,14 +490,15 @@ def run_nested_cv_conformal(
         row_idx = np.arange(N)
 
         for c in range(rs, eval_end):
-            chosen = np.argmin(cum_loss, axis=0) if (c - H >= rs + 7) else np.full(N, warm_idx, dtype=np.int64)
+            # Round to 12 decimals so BLAS/NumPy ULP ties never alter argmin deterministically.
+            chosen = np.argmin(np.round(cum_loss, 12), axis=0) if (c - H >= rs + 7) else np.full(N, warm_idx, dtype=np.int64)
             q_sel[:, c] = q_exps[chosen, row_idx, c]
             sel_idx[:, c] = chosen
             ts = c - H
             if ts >= rs:
                 cum_loss += loss_exps[:, :, ts]
 
-        out = _summarize_one_sided(q_sel, y_score, log_nhat, sl, alpha, window_masks)
+        out = _summarize_one_sided(q_sel, y_score, log_nhat, sl, alpha, window_masks, return_trajectories=return_trajectories)
         out["selected_eta_mean"] = float(np.asarray(expert_etas)[sel_idx[:, sl]].mean())
         return out
 
