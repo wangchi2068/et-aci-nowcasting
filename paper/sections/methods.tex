@@ -2,65 +2,66 @@
 
 \subsection{Surveillance Triangle and Monotone Partial-Count Structure}\label{sec:meth-setup}
 
-Index daily or weekly reference dates by $t \in \{1, \dots, T\}$ over a modeled reporting horizon $D \ge 1$ ($D = 21$\,d or $D = 40$\,d for German RKI hospitalizations; $D = 8$ weeks for Puerto Rico Dengue). Let $Y_{t,d}$ be the incremental count attributed to reference date $t$ at reporting lag $d \in \{0, \dots, D\}$, and let $Y_{\mathrm{ov},t}$ collect residual reports arriving beyond lag $D$ (up to $80{+}$d in RKI and $26$ weeks in Dengue). On calendar date $c = t + d$, the cumulative count observed up to lag $d$ is $y_{t,d} = \sum_{k=0}^{d} Y_{t,k}$, while the horizon-finalized target is $N_t = \sum_{k=0}^{D} Y_{t,k} + Y_{\mathrm{ov},t}$. Whenever reporting increments are non-negative, partial counts satisfy the monotone lower-bound chain:
+Index daily or weekly reference dates by $t \in \{1, \dots, T\}$ over a modeled reporting horizon $D \ge 1$ ($D = 21$\,d or $D = 40$\,d for German RKI hospitalizations; $D = 8$ weeks for Puerto Rico Dengue). Let $Y_{t,d}$ be the incremental count attributed to reference date $t$ at reporting lag $d \in \{0, \dots, D\}$, and let $Y_{\mathrm{ov},t}$ collect any late reports arriving beyond lag $D$ (up to $80{+}$d in RKI and $26$ weeks in Dengue). On calendar date $c = t + d$, the cumulative count observed up to lag $d$ is $y_{t,d} = \sum_{k=0}^{d} Y_{t,k}$. Crucially, what becomes observable to any causal controller upon maturity at $c = t + D$ is the \textbf{horizon-matured total} $N_t^{(D)} = y_{t,D} = \sum_{k=0}^{D} Y_{t,k}$, whereas the \textbf{retrospective finalized total} $N_t^{\mathrm{final}} = N_t^{(D)} + Y_{\mathrm{ov},t}$ is observed only after all post-horizon arrivals complete. All causal training and conformal updates exclusively use $N_t^{(D)}$, reserving $N_t^{\mathrm{final}}$ strictly for out-of-sample evaluation. Whenever increments are non-negative, partial counts form a monotone lower-bound chain:
 \begin{equation}
-  0 \le y_{t,0} \le y_{t,1} \le \dots \le y_{t,D} \le N_t.
+  0 \le y_{t,0} \le y_{t,1} \le \dots \le y_{t,D} = N_t^{(D)} \le N_t^{\mathrm{final}}.
   \label{eq:monotone-chain}
 \end{equation}
-For 7-day rolling hospitalization totals $S_c = \sum_{u=0}^{6} N_{c-u}$ matching the RKI indicator, the cumulative partial sum observed on calendar offset $c + k$ ($k \in \{0,\dots,D\}$) is
+For 7-day rolling hospitalization sums $S_c^{(D)} = \sum_{u=0}^{6} N_{c-u}^{(D)}$ (and $S_c^{\mathrm{final}} = \sum_{u=0}^{6} N_{c-u}^{\mathrm{final}}$), the partial sum observed on offset $c + k$ ($k \in \{0,\dots,D\}$) is
 \begin{equation}
-  s_{c,k} = \sum_{u=0}^{6} y_{c-u,\, \min(u+k,\, D)} \le S_c,
+  s_{c,k} = \sum_{u=0}^{6} y_{c-u,\, \min(u+k,\, D)} \le S_c^{(D)} \le S_c^{\mathrm{final}},
   \label{eq:monotone-7d}
 \end{equation}
-preserving $s_{c,0} \le \dots \le s_{c,D} \le S_c$. Single-period weekly Dengue incidence uses $(y_{t,d}, N_t)$ directly ($D=8$ weeks). When un-preprocessed reporting triangles contain occasional negative downward revisions ($Y_{t,d} < 0$),~\eqref{eq:monotone-chain} can fail temporarily; Section~\ref{sec:meth-etaci} introduces causal maturity reconciliation to handle negative revisions without losing coverage.
+preserving $s_{c,0} \le \dots \le s_{c,D} = S_c^{(D)}$. When un-preprocessed reporting triangles contain occasional negative downward revisions ($Y_{t,d} < 0$),~\eqref{eq:monotone-chain} can break temporarily; Section~\ref{sec:meth-etaci} provides maturity reconciliation against $N_t^{(D)}$.
 
 \subsection{Base Point Nowcasters, Baselines, and Evaluation Metrics}\label{sec:meth-base}
 
-At each calendar step $c$, a strictly causal point nowcaster outputs $\hat{S}_c \ge s_{c,0}$ (or $\hat{N}_c$ for weekly Dengue) using only observations available on or before day $c$:
+At each calendar step $c$, a strictly causal point nowcaster outputs $\hat{S}_c \ge s_{c,0}$ (or $\hat{N}_c$ for weekly Dengue) trained solely on horizon-matured totals $y_{t,D}$ with $t \le c - D - 1$:
 \begin{enumerate}[leftmargin=1.4em]
-  \item \textbf{Weekday-stratified empirical chain-ladder (\texttt{CL-7d}):} For each weekday $m \in \{0,\dots,6\}$ and lag $u \in \{0,\dots,D\}$, we compute causal completeness $\hat{F}_{u,m}$ from the trailing $90$ mature days $[c-90-D, c-D-1]$ matching weekday $m$ with Laplace smoothing $(+0.5 / +1.0)$, projecting $\hat{S}_c = \sum_{u=0}^{6} \max((y_{c-u,u}+0.5)/\hat{F}_{u,\mathrm{dow}(c-u)}-0.5,\, y_{c-u,u})$. For weekly Dengue (\texttt{CL-weekly}), we use the trailing $52$ mature weeks ($D=8$) without weekday stratification.
-  \item \textbf{Exponentially weighted chain-ladder ($B_1$-\texttt{CL-7d}):} Following Mack~\cite{mack1993distribution} and \texttt{baselinenowcast}~\cite{johnson2025baseline}, trailing 35-day lag-to-lag development factors $\hat{f}_d$ are weighted exponentially ($\tau = 14$\,d half-life, prior $c_{\mathrm{prior}}=2.0$) and combined with a 90-day causal weekday multiplier profile.
-  \item \textbf{External neural posterior ($B_5$-NPE, Supplementary check):} We also evaluate predictions from a frozen normalizing flow trained outside RKI (architecture and training contract archived in \texttt{data/b5\_model\_config.json}) across $1{,}230$ sliding 84-day National DE triangles.
+  \item \textbf{Weekday-stratified empirical chain-ladder (\texttt{CL-7d}):} For weekday $m \in \{0,\dots,6\}$ and lag $u \in \{0,\dots,D\}$, causal completeness $\hat{F}_{u,m}$ is computed from trailing $90$ mature days $[c-90-D, c-D-1]$ matching weekday $m$ with Laplace smoothing $(+0.5 / +1.0)$, projecting $\hat{S}_c = \sum_{u=0}^{6} \max((y_{c-u,u}+0.5)/\hat{F}_{u,\mathrm{dow}(c-u)}-0.5,\, y_{c-u,u})$.
+  \item \textbf{Exponentially weighted chain-ladder ($B_1$-\texttt{CL-7d}):} Following Mack~\cite{mack1993distribution} and \texttt{baselinenowcast}~\cite{johnson2025baseline}, trailing 35-day lag-to-lag factors $\hat{f}_d$ use exponential weighting ($\tau = 14$\,d, prior $c_{\mathrm{prior}}=2.0$) combined with a 90-day weekday multiplier profile.
+  \item \textbf{Empirical-Bayes lag-1-anchored weekly chain-ladder (\texttt{EB-CL-weekly}):} For Puerto Rico Dengue ($D=8$ weeks, where lag-0 completeness averages only $4.1\%$ and $42.8\%$ of weeks have $y_{c,0}=0$), pure lag-0 projection is severely noisy. Using trailing 52 mature weeks $[c-60, c-8)$ on lag-8w counts $y_{t,8}$, we compute causal completeness $(\hat{F}_0, \hat{F}_1, \hat{F}_2)$, form a recent-trajectory prior mean $\mu_c = \max(0.7\hat{N}_{c-1\mid c} + 0.3\hat{N}_{c-2\mid c}, 1)$ from already $50\%$--$84\%$ observed weeks $c-1$ and $c-2$, and issue the Poisson--Gamma Empirical-Bayes nowcast $\hat{N}_c = \max((y_{c,0} + 1.5)/(\hat{F}_0 + 1.5/\mu_c), y_{c,0})$.
+  \item \textbf{External neural posterior ($B_5$-NPE, Supplementary check):} Frozen conditional normalizing flow trained outside RKI (metadata in \texttt{data/b5\_model\_config.json}) evaluated across $1{,}230$ sliding 84-day National DE triangles.
 \end{enumerate}
 
-Given nominal miscoverage $\alpha = 0.10$, we parameterize a one-sided $(1-\alpha)$ upper bound via a continuous log-margin $q_c^U \in [q_{\min}, q_{\max}] = [-0.25, 3.00]$:
+Given nominal miscoverage $\alpha = 0.10$, we parameterize a one-sided $(1-\alpha)$ upper bound via log-margin $q_c^U \in [q_{\min}, q_{\max}] = [-0.25, 3.00]$:
 \begin{equation}
   U_c = \exp\!\big(\log(1 + \hat{S}_c) + q_c^U\big) - 1,
   \label{eq:upper-bound}
 \end{equation}
-initialized at pre-evaluation empirical quantile $q_0^U = \max(Q_{1-\alpha}\{\log(1+S_t)-\log(1+\hat{S}_t)\},\, 0.03)$. Performance is scored jointly by upper-bound coverage $\mathbb{P}(S_c \le U_c)$, mean upper log half-width $\bar{q}_U$, and proper $(1-\alpha)$ Pinball loss $\rho_{1-\alpha}(z_c, u_c) = (1-\alpha)\max(z_c - u_c, 0) + \alpha\max(u_c - z_c, 0)$ with $z_c = \log(1+S_c)$ and $u_c = \log(1+U_c)$~\cite{bracher2021evaluating}. To benchmark against independent non-conformal and constant-margin alternatives, we evaluate: (i) \textbf{\texttt{Static+c}}, adding constant offsets $c \in [0, 1.8]$ to $q_0^U$; (ii) \textbf{\texttt{Empirical-Roll}}, a non-conformal \texttt{baselinenowcast}-style~\cite{johnson2025baseline} rolling empirical $(1-\alpha)$ quantile of trailing $60$ matured log-residuals ($52$ weeks for Dengue); and (iii) two-sided intervals $[L_c, U_c]$ ($\alpha_U = \alpha_L = 0.05$, $q_c^L \ge 0.02$) scored by log Interval Score.
+initialized at $q_0^U = \Pi_{[q_{\min}, q_{\max}]}\!\big(\max(Q_{1-\alpha}\{\log(1+S_t^{(D)})-\log(1+\hat{S}_t)\},\, 0.03)\big)$. Performance is scored against $S_c^{\mathrm{final}}$ via coverage $\mathbb{P}(S_c^{\mathrm{final}} \le U_c)$, mean upper log half-width $\bar{q}_U$, and proper $(1-\alpha)$ Pinball loss $\rho_{1-\alpha}(z_c, u_c)$~\cite{bracher2021evaluating}. Independent comparators include \textbf{\texttt{Static+c}} ($q_c^U = q_0^U + c$ for constant $c \in [0, 1.8]$), \textbf{\texttt{Empirical-Roll}} (non-conformal trailing $60$-day / $52$-week empirical $(1-\alpha)$ quantile of matured residuals $[c-D-W, c-D)$), and two-sided intervals $[L_c, U_c]$ ($\alpha_U = \alpha_L = 0.05$, $q_c^L \ge 0.02$).
 
 \subsection{Wait-\texorpdfstring{$D$}{D} Delayed-ACI, ET-ACI with Reconciliation, and Multi-Expert \texttt{ET-DtACI}}\label{sec:meth-etaci}
 
-Under Wait-$D$ \texttt{Delayed-ACI}~\cite{halabi2026adaptive}, day $c$ updates only on the single matured target $t = c - D$:
+Under Wait-$D$ \texttt{Delayed-ACI}~\cite{halabi2026adaptive}, day $c$ updates only on the matured horizon target $t = c - D$:
 \begin{equation}
-  q_{c+1}^{\mathrm{Delay}} = \Pi_{[q_{\min}, q_{\max}]}\!\left(q_c^{\mathrm{Delay}} + \eta\big(\mathrm{err}_{c-D}^{\mathrm{Delay}} - \alpha\big)\right), \qquad \mathrm{err}_t = \mathbf{1}\{S_t > U_t\}.
+  q_{c+1}^{\mathrm{Delay}} = \Pi_{[q_{\min}, q_{\max}]}\!\left(q_c^{\mathrm{Delay}} + \eta\big(\mathrm{err}_{c-D}^{\mathrm{Delay}} - \alpha\big)\right), \qquad \mathrm{err}_t = \mathbf{1}\{S_t^{(D)} > U_t\}.
   \label{eq:delayed-aci}
 \end{equation}
-Under \textbf{\texttt{ET-ACI}}, each bound $U_t$ is monitored across $c \in [t, t+D]$ via the certification stopping time
+Under \textbf{\texttt{ET-ACI}}, each bound $U_t$ is monitored across $c \in [t, t+D]$ via
 \begin{equation}
   \tau_t^U = \min\!\big(\{k \in \{0, \dots, D\} : s_{t,k} > U_t\} \cup \{D\}\big).
   \label{eq:stopping-time}
 \end{equation}
-Whenever increments are non-negative, $s_{t,k} > U_t$ at $k < D$ implies $S_t \ge s_{t,k} > U_t$ deterministically on day $c = t + k$. Settling each $t$ at most once on $c = t + \tau_t^U$:
+With non-negative increments, $s_{t,k} > U_t$ ($k < D$) implies $S_t^{(D)} \ge s_{t,k} > U_t$ deterministically on day $c = t + k$. Settling each $t$ at most once on $c = t + \tau_t^U$ with a single daily projection:
 \begin{equation}
-  q_{c+1}^{\mathrm{ET}} = \Pi_{[q_{\min}, q_{\max}]}\!\left(q_c^{\mathrm{ET}} + \eta \sum_{t :\, t + \tau_t^U = c}\big(\tilde{e}_t - \alpha\big)\right), \qquad \tilde{e}_t = \begin{cases} 1, & \tau_t^U < D, \\ \mathbf{1}\{S_t > U_t\}, & \tau_t^U = D. \end{cases}
+  q_{c+1}^{\mathrm{ET}} = \Pi_{[q_{\min}, q_{\max}]}\!\left(q_c^{\mathrm{ET}} + \eta \sum_{t :\, t + \tau_t^U = c}\big(\tilde{e}_t - \alpha\big) + \Delta_c^{\mathrm{rec}}\right), \qquad \tilde{e}_t = \begin{cases} 1, & \tau_t^U < D, \\ \mathbf{1}\{S_t^{(D)} > U_t\}, & \tau_t^U = D, \end{cases}
   \label{eq:et-aci}
 \end{equation}
-\textbf{Maturity reconciliation for raw negative revisions:} If un-preprocessed triangles contain net downward revisions ($Y_{t,d} < 0$), a rare early trigger $s_{t,k} > U_t$ ($k < D$) may later finalize with $S_t \le U_t$. At maturity $c = t + D$, we check whether an early-triggered row turned out to be a false trigger and apply a compensating adjustment $-\eta\,\mathbf{1}\{\tau_t^U < D,\; S_t \le U_t\}$ (reconciling the net update to $\eta(0-\alpha)$).
+where $\Delta_c^{\mathrm{rec}}$ is zero under monotone data and implements \textbf{boundary-safe maturity reconciliation} under raw negative revisions: letting $a_t \in [0, \eta(1-\alpha)]$ record the actual post-clipping increment contributed by early trigger $t$ on its trigger day, if $t = c - D$ previously triggered early ($\tau_t^U < D$) yet matures with $S_t^{(D)} \le U_t$, day $c$ subtracts $\Delta_{c,t}^{\mathrm{rec}} = -(a_t + \eta\alpha)$ (reducing to $\Delta_c^{\mathrm{rec}} = 0$ cleanly whenever $s_{t,k}$ is monotone, and preventing over-subtraction when $q_{\max}$ clipped the trigger day).
 
-\textbf{Parameter-free \texttt{ET-DtACI} and \texttt{Nested-CV}:} Building on~\cite{gibbs2024conformal}, \texttt{ET-DtACI} maintains $K=6$ parallel \texttt{ET-ACI} experts over $\mathcal{E} = \{0.01, 0.03, 0.07, 0.15, 0.30, 0.60\}$ and issues the convex mixture $q_c^{\mathrm{mix}} = \sum_{k=1}^{K} p_{c,k}\, q_{c,k}^{\mathrm{ET}}$. Weights $p_{c,k}$ update strictly causally at $t_m = c - D$ using finalized Pinball loss $\ell_{t_m, k} = \rho_{1-\alpha}(\log(1+S_{t_m}), \log(1+U_{t_m, k}))$:
+\textbf{Parameter-free \texttt{ET-DtACI} and \texttt{Nested-CV}:} Adapting~\cite{gibbs2024conformal}, \texttt{ET-DtACI} aggregates $K=6$ experts $\mathcal{E} = \{0.01, 0.03, 0.07, 0.15, 0.30, 0.60\}$ via convex mixture $q_c^{\mathrm{mix}} = \sum_{k=1}^{K} p_{c,k}\, q_{c,k}^{\mathrm{ET}}$, updating weights strictly causally on lag-$D$ matured losses $\ell_{t_m, k} = \rho_{1-\alpha}(\log(1+S_{t_m}^{(D)}), \log(1+U_{t_m, k}))$ at $t_m = c - D$:
 \begin{equation}
   \tilde{p}_{c+1,k} \propto p_{c,k} \exp\!\big(-\lambda_w \,\mathrm{clip}(\ell_{t_m, k}, 0, 2)\big), \qquad p_{c+1,k} = (1 - \sigma_{\mathrm{mix}})\,\tilde{p}_{c+1,k} + \frac{\sigma_{\mathrm{mix}}}{K},
   \label{eq:dtaci-weights}
 \end{equation}
-with $\lambda_w = 2.0$, $\sigma_{\mathrm{mix}} = 0.02$. As an additional parameter-free comparator, \texttt{Nested-CV} selects on each day $c$ the single expert in $\{0.01, 0.02, 0.05, 0.10, 0.15, 0.25\}$ minimizing cumulative past matured Pinball loss over $[t_{\mathrm{run}}, c - D]$.
+with $\lambda_w = 2.0$, $\sigma_{\mathrm{mix}} = 0.02$. Likewise, \texttt{Nested-CV} selects online on day $c$ the step size in $\{0.01, 0.02, 0.05, 0.10, 0.15, 0.25\}$ minimizing cumulative past matured Pinball loss over $[t_{\mathrm{run}}, c - D]$.
 
-\subsection{Causal Renewal-Ratio \texorpdfstring{$\Lambda_t$}{Lambda t} Propagation and Drop Monitoring}\label{sec:meth-lambda}
+\subsection{Renewal-Ratio \texorpdfstring{$\Lambda_t$}{Lambda t} Propagation and Cross-Lag Backfill Detector}\label{sec:meth-lambda}
 
 Following~\cite{cori2013new,gostic2020practical}, define the 7-day empirical renewal ratio as
 \begin{equation}
   \Lambda_c = \frac{S_c}{\Omega_c}, \qquad \Omega_c = \sum_{u=0}^{6}\sum_{g=1}^{14} w_g\, N_{c-u-g},
   \label{eq:lambda-def}
 \end{equation}
-where $\{w_g\}_{g=1}^{14}$ is the discretized Gamma generation-interval kernel ($\text{mean } 4.8$\,d, $\text{SD } 2.3$\,d). Replacing immature tail counts ($h = c - s \in [1, 20]$) in $\Omega_c$ by causal point estimates yields $\hat{\Omega}_c$, and we propagate upper bounds via $U_c^\Lambda = U_c^S / \max(\hat{\Omega}_c, 1)$. Note that $\Lambda_c$ upper log-margins $\log(1+U_c^\Lambda) - \log(1+\hat{\Lambda}_c)$ live on the growth-ratio scale rather than the count scale $q_c^U$. Finally, as a simple online check for withholding outages, we test a causal lag-0 drop detector flagging days where the trailing 3-day lag-0 sum drops below $0.45$ times its trailing 28-day median.
+with discretized Gamma generation-interval kernel $\{w_g\}_{g=1}^{14}$ ($\text{mean } 4.8$\,d, $\text{SD } 2.3$\,d), propagated via $U_c^\Lambda = U_c^S / \max(\hat{\Omega}_c, 1)$. To separate withholding outages from delay shifts online, we evaluate a \textbf{weekday-aligned cross-lag backfill drop detector}: on day $c$, it sums incoming older-lag increments $B_c = \sum_{d=4}^{D} \max(Y_{c-d,d}, 0)$ and flags an outage when the 3-day backfill sum $\sum_{j=0}^{2} B_{c-j}$ falls below $0.35$ times its median over the same 3-weekday window 1--4 weeks prior. Unlike a naive lag-0 count drop detector (which fires on both freezes and delay shifts), $B_c$ continues receiving prior backfill during delay steps and drops sharply only when reporting freezes halt all diagonals simultaneously.

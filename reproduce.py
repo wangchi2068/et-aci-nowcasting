@@ -2,7 +2,7 @@
 """
 One-command reproducibility and verification script for `et-aci-nowcasting`:
   1. Verify SHA-256 checksums of all 5 standalone data archives (`data/data_manifest.json`)
-  2. Run all 11 theoretical, accounting, and Stage-2 unit tests (`tests/test_etaci_core.py`)
+  2. Run all 14 theoretical, accounting, and causality unit tests (`tests/test_etaci_core.py`)
   3. Regenerate all experiment results, 9 LaTeX tables, and 4 figures
      (`experiments/run_all_experiments.py`)
   4. Verify every numeric claim, figure, table, and BibTeX entry in the manuscript
@@ -49,7 +49,7 @@ def run_step(cmd: list[str], label: str) -> None:
 def main() -> None:
     py = sys.executable
     verify_manifest()
-    run_step([py, "-B", "tests/test_etaci_core.py"], "2. Core Theoretical & Accounting Unit Tests (11 checks)")
+    run_step([py, "-B", "tests/test_etaci_core.py"], "2. Core Theoretical & Causality Unit Tests (14 checks)")
     run_step([py, "-B", "experiments/run_all_experiments.py"], "3. Full Experiments, 9 Tables & 4 Figures")
     run_step([py, "-B", "code/verify_paper_numbers.py"], "4. Manuscript Numbers & BibTeX Verification")
     print("\nALL ET-ACI REPRODUCIBILITY & VERIFICATION CHECKS PASSED.")

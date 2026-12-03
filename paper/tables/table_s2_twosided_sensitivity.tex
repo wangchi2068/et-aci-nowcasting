@@ -1,21 +1,24 @@
 \begin{table}[!tbp]
 \centering\footnotesize
-\setlength{\tabcolsep}{4pt}
-\caption{Two-sided 90\% interval sensitivity ($\alpha_U=\alpha_L=0.05$, $q_L \ge 0.02$) and causal Nested-CV step selection on 16-state RKI winter waves. Static two-sided baseline: 93.4\% ($w_2=0.689$, IS90 $0.903$). Causal lag-0 drop detector: freeze-5 sensitivity 76.2\%, freeze-7 76.2\%, stationary false-positive rate 37.5\%.}
+\setlength{\tabcolsep}{3.5pt}
+\caption{Two-sided 90\% interval sensitivity ($\alpha_U=\alpha_L=0.05$, $q_L \ge 0.02$) on 16-state RKI winter waves (Static: 94.0\%, $w_2=0.662$, IS90 $0.852$), one-sided causal \texttt{Nested-CV}, cross-lag backfill drop detector ($d \ge 4$, days $1$--$4$ triggers), and synthetic heavy downward-revision stress test ($35\%$ rows spiked $+18\%$ at lag $2$, removed at lag $10$).}
 \label{tab:s2_twosided}
-\begin{tabular}{@{}rrr@{}}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lrr@{}}
 \toprule
-Method / $\eta$ & Delayed cov ($w_2$, IS90) & ET cov ($w_2$, IS90) \\
+Sensitivity / Setting & Delayed-ACI / Unreconciled & ET-ACI / Reconciled \\
 \midrule
-0.01 & 93.6\% (0.705, 0.909) & 93.9\% (0.704, 0.900) \\
-0.02 & 93.1\% (0.713, 0.926) & 93.7\% (0.697, 0.895) \\
-0.05 & 91.2\% (0.789, 1.033) & 91.7\% (0.704, 0.928) \\
-0.10 & 88.2\% (1.012, 1.303) & 89.1\% (0.794, 1.052) \\
-0.15 & 86.3\% (1.348, 1.696) & 87.8\% (0.929, 1.220) \\
-0.20 & 83.4\% (1.488, 1.922) & 85.8\% (0.998, 1.300) \\
-0.35 & 85.1\% (1.673, 2.129) & 87.5\% (1.460, 1.713) \\
+Two-sided $\eta=0.01$ cov ($w_2$, IS90) & 93.7\% (0.674, 0.872) & 93.9\% (0.671, 0.864) \\
+Two-sided $\eta=0.02$ cov ($w_2$, IS90) & 92.7\% (0.674, 0.888) & 93.0\% (0.657, 0.863) \\
+Two-sided $\eta=0.05$ cov ($w_2$, IS90) & 90.5\% (0.751, 0.993) & 91.0\% (0.682, 0.904) \\
+Two-sided $\eta=0.10$ cov ($w_2$, IS90) & 87.8\% (0.937, 1.253) & 89.6\% (0.758, 1.008) \\
+Two-sided $\eta=0.15$ cov ($w_2$, IS90) & 86.8\% (1.284, 1.630) & 86.5\% (0.872, 1.197) \\
+Two-sided $\eta=0.20$ cov ($w_2$, IS90) & 84.7\% (1.475, 1.896) & 86.6\% (0.947, 1.254) \\
 \midrule
-One-sided Nested-CV & 86.9\% (0.195, pb 0.042) & 89.4\% (0.201, pb 0.037) \\
+One-sided Nested-CV cov ($q_U$, Pinball) & 88.7\% (0.182, 0.040) & 90.9\% (0.188, 0.036) \\
+Heavy downward-rev.\ stress ($\eta=0.05$, FTR 28.4\%) & Unrec: 92.3\% ($w=0.215$) & Rec: 90.5\% ($w=0.188$) \\
+Heavy downward-rev.\ stress ($\eta=0.10$, FTR 28.7\%) & Unrec: 92.4\% ($w=0.279$) & Rec: 90.5\% ($w=0.247$) \\
+Backfill drop detector ($d \ge 4$, days 1--4) & Freeze 5d / 7d: 72.5\% / 72.5\% & Shift +3d / Drift / Null FPR: 15.6\% / 16.2\% / 16.9\% \\
 \bottomrule
-\end{tabular}
+\end{tabular}}
 \end{table}

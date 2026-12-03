@@ -1,7 +1,7 @@
 \begin{table}[!tbp]
 \centering\footnotesize
 \setlength{\tabcolsep}{3.2pt}
-\caption{Exact covariance-aware log-error variance decomposition $\mathrm{Var}(e_{\Lambda}) = \mathrm{Var}(e_{\mathrm{num}}) + \mathrm{Var}(e_{\mathrm{den}}) - 2\,\mathrm{Cov}(e_{\mathrm{num}}, e_{\mathrm{den}})$ across German RKI panels (Proposition~\ref{prop:lambda}). Shared short-lag cells induce positive correlation $r = 0.64--0.83$, so covariance cancellation leaves $\mathrm{Var}(e_{\mathrm{num}})/\mathrm{Var}(e_{\Lambda}) = 1.54--2.09\times$ while $q_{90}(e_{\Lambda}) < q_{90}(e_{\mathrm{num}})$.}
+\caption{Exact covariance-aware log-error variance decomposition $\mathrm{Var}(e_{\Lambda}) = \mathrm{Var}(e_{\mathrm{num}}) + \mathrm{Var}(e_{\mathrm{den}}) - 2\,\mathrm{Cov}(e_{\mathrm{num}}, e_{\mathrm{den}})$ across German RKI panels (Proposition~\ref{prop:lambda}). Shared short lags induce positive correlation $r = 0.64$--$0.80$, leaving $\mathrm{Var}(e_{\mathrm{num}})/\mathrm{Var}(e_{\Lambda}) = 1.54$--$1.92\times$ while covariance cancellation ensures $q_{90}(e_{\Lambda}) < q_{90}(e_{\mathrm{num}})$.}
 \label{tab:lambda_decomp}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}lrrrrrrr@{}}
@@ -9,13 +9,13 @@
 Panel \& Window & $\mathrm{Var}(e_{\mathrm{num}})$ & $\mathrm{Var}(e_{\mathrm{den}})$ & Corr $r$ & $2\,\mathrm{Cov}$ & $\mathrm{Var}(e_{\Lambda})$ & $q_{90}(e_{\mathrm{num}})$ & $q_{90}(e_{\Lambda})$ \\
 \midrule
 DE CL-7d (overall) & 0.0075 & 0.0010 & 0.72 & 0.0040 & 0.0045 & 0.073 & 0.068 \\
-DE CL-7d (winter waves) & 0.0064 & 0.0013 & 0.80 & 0.0046 & 0.0031 & 0.097 & 0.067 \\
+DE CL-7d (winter waves) & 0.0061 & 0.0011 & 0.78 & 0.0040 & 0.0032 & 0.081 & 0.058 \\
 DE $B_1$ (overall) & 0.0081 & 0.0009 & 0.79 & 0.0042 & 0.0048 & 0.090 & 0.072 \\
-DE $B_1$ (winter waves) & 0.0063 & 0.0011 & 0.83 & 0.0044 & 0.0031 & 0.090 & 0.061 \\
+DE $B_1$ (winter waves) & 0.0059 & 0.0009 & 0.80 & 0.0037 & 0.0031 & 0.078 & 0.057 \\
 16 States CL-7d (overall) & 0.0804 & 0.0131 & 0.64 & 0.0413 & 0.0522 & 0.134 & 0.127 \\
-16 States CL-7d (winter waves) & 0.0336 & 0.0064 & 0.69 & 0.0204 & 0.0196 & 0.161 & 0.127 \\
+16 States CL-7d (winter waves) & 0.0401 & 0.0064 & 0.65 & 0.0206 & 0.0259 & 0.141 & 0.118 \\
 16 States $B_1$ (overall) & 0.0560 & 0.0119 & 0.64 & 0.0330 & 0.0349 & 0.160 & 0.141 \\
-16 States $B_1$ (winter waves) & 0.0307 & 0.0059 & 0.70 & 0.0187 & 0.0179 & 0.172 & 0.134 \\
+16 States $B_1$ (winter waves) & 0.0324 & 0.0057 & 0.66 & 0.0180 & 0.0201 & 0.157 & 0.128 \\
 \bottomrule
 \end{tabular}}
 \end{table}

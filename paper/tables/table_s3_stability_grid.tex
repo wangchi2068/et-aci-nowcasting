@@ -1,7 +1,7 @@
 \begin{table}[!tbp]
 \centering\footnotesize
 \setlength{\tabcolsep}{3.5pt}
-\caption{Overall 90\% coverage and temporal margin SD $\mathrm{SD}(q_c^U)$ across 1,133 continuous days on 16 States RKI (Proposition~\ref{M-prop:stability} and Remark~\ref{M-rem:damping}; Kuruklis linear Schur threshold $\eta_{\mathrm{crit}} \approx 0.081$ for \texttt{CL-7d} and $0.083$ for $B_1$-\texttt{CL-7d}). Practical step sizes are $\eta \le 0.15$; high-gain $\eta \ge 0.20$ exposes oscillation divergence vs.\ bounded excursions.}
+\caption{Overall 90\% coverage and temporal margin SD $\mathrm{SD}(q_c^U)$ across 1,133 continuous days on 16 States RKI (Proposition~\ref{M-prop:stability} and Remark~\ref{M-rem:damping}). Delayed Kuruklis Schur threshold: $\eta_{\mathrm{crit}} = 0.081$ (\texttt{CL-7d}, $m=0.904$) and $0.083$ ($B_1$, $m=0.880$). Under \texttt{ET-ACI}, early-lag mass reduces the lag-$D$ linearized coefficient from $m$ to $m - (1-\alpha)m_{D-1} = 0.093$ (\texttt{CL-7d}) and $0.093$ ($B_1$).}
 \label{tab:s3_stability}
 \begin{tabular}{@{}rrrrr@{}}
 \toprule
@@ -12,12 +12,12 @@ Step $\eta$ & \texttt{CL-7d} Del cov (SD) & \texttt{CL-7d} ET cov (SD) & $B_1$ D
 0.050 & 89.7\% (0.25) & 89.9\% (0.15) & 89.8\% (0.19) & 90.0\% (0.12) \\
 0.073 & 89.5\% (0.38) & 90.0\% (0.20) & 89.6\% (0.32) & 90.0\% (0.16) \\
 0.100 & 89.6\% (0.55) & 90.0\% (0.26) & 89.6\% (0.47) & 89.9\% (0.21) \\
-0.150 & 89.7\% (0.82) & 90.1\% (0.37) & 89.5\% (0.77) & 90.0\% (0.31) \\
+0.150 & 89.7\% (0.82) & 90.0\% (0.37) & 89.5\% (0.77) & 90.0\% (0.31) \\
 \midrule
-0.200 & 88.8\% (0.95) & 90.1\% (0.47) & 88.7\% (0.95) & 90.0\% (0.40) \\
-0.400 & 84.2\% (1.12) & 90.3\% (0.72) & 83.6\% (1.12) & 90.1\% (0.68) \\
-0.750 & 77.6\% (1.26) & 90.0\% (0.94) & 76.3\% (1.26) & 89.7\% (0.90) \\
-1.200 & 72.8\% (1.35) & 88.8\% (1.01) & 71.6\% (1.35) & 88.8\% (0.96) \\
+0.200 & 88.8\% (0.95) & 90.1\% (0.45) & 88.7\% (0.95) & 90.0\% (0.41) \\
+0.400 & 84.2\% (1.12) & 90.2\% (0.73) & 83.6\% (1.12) & 90.0\% (0.67) \\
+0.750 & 77.6\% (1.26) & 89.8\% (0.93) & 76.3\% (1.26) & 89.5\% (0.90) \\
+1.200 & 72.8\% (1.35) & 88.6\% (1.00) & 71.6\% (1.35) & 88.6\% (0.96) \\
 \bottomrule
 \end{tabular}
 \end{table}

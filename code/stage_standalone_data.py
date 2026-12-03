@@ -6,8 +6,8 @@ Stage standalone, SHA-256-verified data extracts into `data/`:
   2. `data/rki_raw_triangles.npz`: Un-preprocessed RKI (`COVID-19_hospitalizations.csv` from
      KITmetricslab hub) preserving exact signed raw increments (negative revisions intact).
   3. `data/pr_dengue_triangle.npz`: Second independent public surveillance dataset —
-     Puerto Rico Dengue (`NobBS::denguedat`, 1990-01-01 to 2010-11-29, 1,091 weeks, D=8 weeks,
-     26-week exact finalized totals, zero negative revisions).
+     Puerto Rico Dengue (`NobBS::denguedat`, 1990-01-01 to 2010-06-21, 1,069 mature weeks,
+     D=8 weeks, 26-week exact finalized totals, zero negative revisions).
   4. `data/v2_dichotomy_suite.npz`: Generated directly via self-contained `src/v2_simulator.py`.
   5. `data/b5_model_config.json`: Hyperparameters & provenance for external `b5_rki_de_predictions.npz`.
   6. `data/data_manifest.json`: SHA-256 digests, dimensions, upstream URLs, and licenses.
@@ -36,6 +36,7 @@ sys.path.insert(0, os.path.join(PROJ_DIR, "src"))
 DELAY_MAX = 21
 DELAY_LONG = 40
 DENGUE_DMAX = 8
+PREPROC_RKI_URL = "https://raw.githubusercontent.com/KITmetricslab/hospitalization-nowcast-hub/main/data-truth/COVID-19/COVID-19_hospitalizations_preprocessed.csv"
 RAW_RKI_URL = "https://raw.githubusercontent.com/KITmetricslab/hospitalization-nowcast-hub/main/data-truth/COVID-19/COVID-19_hospitalizations.csv"
 DENGUE_RDATA_URL = "https://raw.githubusercontent.com/cran/NobBS/master/data/denguedat.RData"
 
@@ -98,7 +99,13 @@ def _extract_rki_panels(df: pd.DataFrame, clip_negative: bool) -> dict:
 
 def stage_rki() -> dict:
     csv_path = os.path.join(T2_DIR, "real_data", "raw", "COVID-19_hospitalizations_preprocessed.csv")
-    df = pd.read_csv(csv_path)
+    if os.path.exists(csv_path):
+        df = pd.read_csv(csv_path)
+    else:
+        with tempfile.TemporaryDirectory() as td:
+            tmp_csv = os.path.join(td, "COVID-19_hospitalizations_preprocessed.csv")
+            urllib.request.urlretrieve(PREPROC_RKI_URL, tmp_csv)
+            df = pd.read_csv(tmp_csv)
     arrs = _extract_rki_panels(df, clip_negative=True)
     out_path = os.path.join(DATA_DIR, "rki_clean_triangles.npz")
     np.savez_compressed(out_path, **arrs)
@@ -177,9 +184,7 @@ def stage_pr_dengue() -> dict:
         else:
             y_ov[wi] += 1.0
 
-    # Keep complete mature weeks [0 .. n_w - DENGUE_DMAX - 1]? Wait: check max report date vs onset end.
-    # For Dengue, tail beyond max report_week is bounded: check exact trimming (26w max delay -> trim 8 or check).
-    # Keeping first 1,065 weeks gives 100% matured 26-week totals (or use all 1,091 with note; trimming last 26w is 1,065 weeks).
+    # Trim at max report_week - 26w so every retained onset week has exact 26-week finalized totals (1,069 weeks)
     max_rep = df["report"].max()
     mature_mask = (full_weeks + pd.Timedelta(weeks=26)) <= max_rep
     n_mat = int(mature_mask.sum())

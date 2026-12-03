@@ -3,7 +3,8 @@ Standalone data loaders and causal nowcasters for:
   1. German RKI COVID-19 hospitalizations (preprocessed D=21 & D=40; raw signed increments;
      finalized 80+d truth totals)
   2. Puerto Rico Dengue weekly reporting triangles (`NobBS::denguedat`, D=8 weeks,
-     26-week finalized totals)
+     strictly causal lag-1-anchored Empirical-Bayes chain-ladder `EB-CL-weekly`,
+     updating on lag-8w counts `y_obs_H` and scoring on exact 26-week finalized totals)
   3. Controlled Shift-vs-Withholding shock injectors on RKI panels
 """
 from __future__ import annotations
@@ -37,16 +38,13 @@ W_GI: np.ndarray = _compute_generation_interval(4.8, 2.3, GI_MAX)
 def load_rki_continuous() -> dict:
     """Load complete consecutive RKI panels (D=21 1,334d + D=40 1,315d + 80+d finalized totals)."""
     d = np.load(os.path.join(DATA_DIR, "rki_clean_triangles.npz"), allow_pickle=False)
-    de_00 = d["de_00plus"].astype(np.float64)
-    states_00 = d["states_00plus"].astype(np.float64)
-    de_ages = d["de_ages"].astype(np.float64)
     return {
-        "de_00plus": de_00,
+        "de_00plus": d["de_00plus"].astype(np.float64),
         "de_final_80plus": d["de_final_80plus"].astype(np.float64),
-        "states_00plus": states_00,
+        "states_00plus": d["states_00plus"].astype(np.float64),
         "states_final_80plus": d["states_final_80plus"].astype(np.float64),
         "state_names": d["state_names"].astype(str).tolist(),
-        "de_ages": de_ages,
+        "de_ages": d["de_ages"].astype(np.float64),
         "age_names": d["age_names"].astype(str).tolist(),
         "dow": d["dow"].astype(np.int64),
         "dates": d["dates"].astype(str),
@@ -79,8 +77,8 @@ def load_pr_dengue() -> dict:
     """Load Puerto Rico Dengue weekly reporting triangle (`NobBS::denguedat`, D=8 weeks)."""
     d = np.load(os.path.join(DATA_DIR, "pr_dengue_triangle.npz"), allow_pickle=False)
     return {
-        "weekly_inc": d["weekly_inc"].astype(np.float64),  # (1069, 9)
-        "y_ov": d["y_ov"].astype(np.float64),              # (1069,)
+        "weekly_inc": d["weekly_inc"].astype(np.float64),
+        "y_ov": d["y_ov"].astype(np.float64),
         "dates": d["dates"].astype(str),
     }
 
@@ -167,16 +165,21 @@ def build_7d_nowcasts(
     delay_max: int = 21,
 ) -> dict:
     """
-    Build causal 7-day rolling-sum point nowcasts `S_hat`, partial sums `partial_cum`,
-    horizon-finalized sums `S_true`, causal denominator `Omega_hat`, and `Omega_true`.
+    Strictly causal 7-day rolling-sum point nowcasts `S_hat`:
+      - Trained exclusively on horizon-H observed totals `y_obs_H = cum[:, :, -1]`
+        (zero lookahead into post-horizon overflow `y_ov`).
+      - Returns both `S_obs_H` (for causal lag-H updates) and `S_true` (including `y_ov`
+        for retrospective out-of-sample evaluation).
     """
     N, L_win, Dp1 = Y_inc.shape
     H = Dp1 - 1
     assert H == delay_max
     cum = np.cumsum(Y_inc, axis=2)
-    y_final = np.maximum(cum[:, :, -1] + y_ov, 0.0)
+    y_obs_H = np.maximum(cum[:, :, -1], 0.0)
+    y_final = np.maximum(y_obs_H + y_ov, 0.0)
 
     partial_cum = np.zeros((N, L_win, H + 1), dtype=np.float64)
+    S_obs_H = np.zeros((N, L_win), dtype=np.float64)
     S_true = np.zeros((N, L_win), dtype=np.float64)
     S_hat = np.zeros((N, L_win), dtype=np.float64)
     Omega_true = np.full((N, L_win), np.nan, dtype=np.float64)
@@ -186,6 +189,7 @@ def build_7d_nowcasts(
     w_rev = W_GI[::-1]
 
     for c in range(6, L_win):
+        S_obs_H[:, c] = y_obs_H[:, c - 6 : c + 1].sum(axis=1)
         S_true[:, c] = y_final[:, c - 6 : c + 1].sum(axis=1)
         for k in range(H + 1):
             s_k = np.zeros(N, dtype=np.float64)
@@ -213,7 +217,7 @@ def build_7d_nowcasts(
                 F_wd = np.empty((N, 7, H + 1), dtype=np.float64)
                 for d_idx in range(7):
                     md = dow[m_start:m_end] == d_idx
-                    den = y_final[:, m_start:m_end][:, md].sum(axis=1, keepdims=True)
+                    den = y_obs_H[:, m_start:m_end][:, md].sum(axis=1, keepdims=True)
                     num = cum[:, m_start:m_end, :][:, md, :].sum(axis=1)
                     F_wd[:, d_idx, :] = np.clip((num + 0.5) / (den + 1.0), 0.05, 0.999)
                 cached_F = F_wd
@@ -234,7 +238,7 @@ def build_7d_nowcasts(
 
                 ov_F = np.clip(
                     (cum[:, m_start:m_end, :].sum(axis=1) + 0.5)
-                    / (y_final[:, m_start:m_end].sum(axis=1, keepdims=True) + 1.0),
+                    / (y_obs_H[:, m_start:m_end].sum(axis=1, keepdims=True) + 1.0),
                     0.05, 0.999,
                 )
                 wd_rat = np.ones((N, 7, H + 1), dtype=np.float64)
@@ -242,7 +246,7 @@ def build_7d_nowcasts(
                     md = dow[m_start:m_end] == d_idx
                     fd = np.clip(
                         (cum[:, m_start:m_end, :][:, md, :].sum(axis=1) + 0.5)
-                        / (y_final[:, m_start:m_end][:, md].sum(axis=1, keepdims=True) + 1.0),
+                        / (y_obs_H[:, m_start:m_end][:, md].sum(axis=1, keepdims=True) + 1.0),
                         0.05, 0.999,
                     )
                     wd_rat[:, d_idx, :] = np.clip(fd / ov_F, 0.25, 2.5)
@@ -273,7 +277,9 @@ def build_7d_nowcasts(
 
     return {
         "partial_cum": partial_cum,
+        "y_obs_H": y_obs_H,
         "y_final": y_final,
+        "S_obs_H": S_obs_H,
         "S_true": S_true,
         "S_hat": S_hat,
         "Omega_true": Omega_true,
@@ -285,34 +291,45 @@ def build_7d_nowcasts(
 
 def build_weekly_dengue_nowcasts(
     weekly_inc: np.ndarray,  # (T_w, 9) lags 0..8 weeks
-    y_ov: np.ndarray,        # (T_w,) counts >8 weeks (exact 26w finalized residual)
+    y_ov: np.ndarray,        # (T_w,) counts >8 weeks (exact 26w tail residual)
     delay_max: int = 8,
     min_c: int = 64,
     roll_train: int = 52,
 ) -> dict:
     """
-    Causal trailing-52-week empirical chain-ladder nowcaster on weekly Puerto Rico
-    Dengue incidence (`NobBS::denguedat`), evaluated against exact 26-week finalized
-    counts `y_final = cum[:, -1] + y_ov`.
+    Strictly causal lag-1-anchored Empirical-Bayes chain-ladder (`EB-CL-weekly`) on
+    weekly Puerto Rico Dengue incidence (`NobBS::denguedat`).
+      - Completeness fractions F0, F1, F2 are estimated strictly from 8-week matured
+        counts `y_obs_H = cum[:, -1]` over [c - 8 - 52, c - 8) (ZERO 26w lookahead!).
+      - Anchors Poisson-Gamma shrinkage prior mean on causal lag-1 and lag-2 trajectory
+        projections `(cum[c-1, 1]/F1, cum[c-2, 2]/F2)`.
+      - Returns `y_obs_H` for strictly causal lag-8w conformal updates and `y_final` (26w)
+        solely for retrospective out-of-sample evaluation.
     """
     T_w, Dp1 = weekly_inc.shape
     H = Dp1 - 1
     assert H == delay_max
     cum = np.cumsum(weekly_inc, axis=1)  # (T_w, 9)
-    y_final = cum[:, -1] + y_ov          # (T_w,)
+    y_obs_H = cum[:, -1]                 # strictly observable at lag H=8w
+    y_final = y_obs_H + y_ov             # exact 26w finalized truth
     N_hat = np.zeros(T_w, dtype=np.float64)
 
     for c in range(min_c, T_w):
         m_end = c - H
         m_start = max(0, m_end - roll_train)
-        den = y_final[m_start:m_end].sum()
-        num = cum[m_start:m_end, 0].sum()
-        F0 = float(np.clip((num + 0.5) / (den + 1.0), 0.05, 0.999))
-        y_c0 = cum[c, 0]
-        N_hat[c] = max((y_c0 + 0.5) / F0 - 0.5, y_c0)
+        den = y_obs_H[m_start:m_end].sum()
+        F0 = float(np.clip((cum[m_start:m_end, 0].sum() + 0.5) / (den + 1.0), 0.02, 0.999))
+        F1 = float(np.clip((cum[m_start:m_end, 1].sum() + 0.5) / (den + 1.0), 0.05, 0.999))
+        F2 = float(np.clip((cum[m_start:m_end, 2].sum() + 0.5) / (den + 1.0), 0.10, 0.999))
+        n_prev1 = max((cum[c - 1, 1] + 0.5) / F1 - 0.5, cum[c - 1, 1])
+        n_prev2 = max((cum[c - 2, 2] + 0.5) / F2 - 0.5, cum[c - 2, 2])
+        prior_mu = max(0.7 * n_prev1 + 0.3 * n_prev2, 1.0)
+        k_sh = 1.5
+        N_hat[c] = max((cum[c, 0] + k_sh) / (F0 + k_sh / prior_mu), cum[c, 0])
 
     return {
-        "partial_cum": cum[None, :, :],       # (1, T_w, 9)
-        "y_final": y_final[None, :],          # (1, T_w)
-        "N_hat": N_hat[None, :],              # (1, T_w)
+        "partial_cum": cum[None, :, :],  # (1, T_w, 9)
+        "y_obs_H": y_obs_H[None, :],     # (1, T_w) causal lag-8w updates
+        "y_final": y_final[None, :],     # (1, T_w) 26w finalized evaluation truth
+        "N_hat": N_hat[None, :],         # (1, T_w)
     }

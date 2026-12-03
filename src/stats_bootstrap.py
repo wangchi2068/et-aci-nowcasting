@@ -17,17 +17,13 @@ def define_rki_winter_waves(
     eval_end: int,
 ) -> np.ndarray:
     """
-    Purely calendar-exogenous German RKI winter / major-variant wave periods:
-    2021-10-15..2022-04-01 (Delta + Omicron BA.1/BA.2),
-    2022-09-15..2023-01-15 (Autumn/Winter 2022-23), and
-    2023-10-15..2024-01-15 (Winter 2023-24), intersected with [eval_start, eval_end).
-    Zero dependence on finalized counts, model predictions, or coverage outcomes.
+    Uniform calendar-exogenous German RKI respiratory winter window:
+    October 15 through March 15 of every year, intersected with [eval_start, eval_end).
+    Zero year-specific tailoring and zero dependence on predictions or errors.
     """
     T = len(dates)
-    d_str = np.asarray(dates, dtype=str)
-    cal = np.zeros(T, dtype=bool)
-    for ds, de in (("2021-10-15", "2022-04-01"), ("2022-09-15", "2023-01-15"), ("2023-10-15", "2024-01-15")):
-        cal |= (d_str >= ds) & (d_str <= de)
+    mmdd = np.array([str(s)[5:] for s in dates], dtype="U5")
+    cal = (mmdd >= "10-15") | (mmdd <= "03-15")
     cal[:eval_start] = False
     cal[eval_end:] = False
     return np.broadcast_to(cal[None, :], (n_loc, T)).copy()

@@ -6,9 +6,11 @@ Core Early-Trigger Reconciled Adaptive Conformal Inference (ET-ACI) engine:
   3. Causal online Nested-CV step-size selector `run_nested_cv_conformal`
   4. Two-sided floor-aware `run_two_sided_conformal` (sensitivity analysis)
 
-Supports:
-  - `run_start < eval_start` warm-up for continuous-history shock tests
-  - `allow_negative_revisions=True` + maturity reconciliation for un-preprocessed triangles
+Guarantees:
+  - Single daily clipping projection matching Eq. (4) verbatim
+  - Exact separation of causal horizon-H observed feedback (`y_final`) from optional
+    retrospective finalized evaluation truth (`y_eval`)
+  - Exact `early_applied` tracking for boundary-safe negative-revision reconciliation
 """
 from __future__ import annotations
 
@@ -23,13 +25,13 @@ EXPERT_ETAS_DEFAULT = (0.01, 0.03, 0.07, 0.15, 0.30, 0.60)
 
 
 def certification_identity(F_d: np.ndarray, s_grid: Sequence[float]) -> np.ndarray:
-    """Lemma 1: tau(s) = min{d in 0..D : F_d > 1/s} (equality included at threshold)."""
+    """Lemma 1: tau(s) = min{d in 0..D : F_d > 1/s} (or D if empty)."""
     F = np.asarray(F_d, dtype=np.float64)
     D = len(F) - 1
     out = np.empty(len(s_grid), dtype=np.int64)
     for i, s in enumerate(s_grid):
         thr = 1.0 / max(float(s), 1e-12)
-        idx = np.where(F >= thr)[0]
+        idx = np.where(F > thr)[0]
         out[i] = int(idx[0]) if idx.size > 0 else D
     return out
 
@@ -52,7 +54,7 @@ def _interval_score(L: np.ndarray, U: np.ndarray, y_true: np.ndarray, alpha: flo
 
 def _summarize_one_sided(
     qU_traj: np.ndarray,
-    y_final: np.ndarray,
+    y_score: np.ndarray,
     log_nhat: np.ndarray,
     sl: slice,
     alpha: float,
@@ -60,8 +62,8 @@ def _summarize_one_sided(
     return_trajectories: bool = False,
 ) -> dict:
     U = np.expm1(log_nhat + qU_traj)
-    cov = (y_final <= U).astype(np.float64)
-    pb = pinball_loss(y_final, U, alpha=alpha)
+    cov = (y_score <= U).astype(np.float64)
+    pb = pinball_loss(y_score, U, alpha=alpha)
     q_slice = qU_traj[:, sl]
     margin_sd = float(np.mean(np.std(q_slice, axis=1)))
     out = {
@@ -105,7 +107,7 @@ def _summarize_one_sided(
 
 def _run_expert_trajectories(
     partial_cum: np.ndarray,
-    y_final: np.ndarray,
+    y_obs_H: np.ndarray,
     log_nhat: np.ndarray,
     q0_U: float,
     H: int,
@@ -120,7 +122,10 @@ def _run_expert_trajectories(
     allow_negative_revisions: bool = False,
     reconcile_false_triggers: bool = True,
 ) -> tuple[np.ndarray, np.ndarray, dict]:
-    """Run one causal expert trajectory (either Wait-H delayed or ET-ACI early-trigger)."""
+    """
+    Run one causal expert trajectory using strictly lag-H observed outcomes `y_obs_H`
+    and a single daily clipping projection matching Eq. (4) verbatim.
+    """
     rs = eval_start if run_start is None else int(run_start)
     assert rs <= eval_start
     N, T, _ = partial_cum.shape
@@ -135,7 +140,7 @@ def _run_expert_trajectories(
         for c in range(rs, eval_end):
             qU[:, c] = cU
             Uc = np.expm1(log_nhat[:, c] + cU)
-            eU[:, c] = (y_final[:, c] > Uc).astype(np.float64)
+            eU[:, c] = (y_obs_H[:, c] > Uc).astype(np.float64)
             ts = c - H
             if ts >= rs and eta_f > 0.0:
                 cU = np.clip(cU + eta_f * (eU[:, ts] - alpha), q_min, q_max)
@@ -144,6 +149,7 @@ def _run_expert_trajectories(
     U_iss = np.zeros((N, T), dtype=np.float64)
     settled = np.zeros((N, T), dtype=bool)
     early_trig = np.zeros((N, T), dtype=bool)
+    early_applied = np.zeros((N, T), dtype=np.float64)
     settle_cnt = np.zeros((N, T), dtype=np.int64)
     n_early_eval = 0
     n_false_eval = 0
@@ -152,6 +158,11 @@ def _run_expert_trajectories(
         if c < eval_end:
             qU[:, c] = cU
             U_iss[:, c] = np.expm1(log_nhat[:, c] + cU)
+
+        cU_prev = cU.copy()
+        raw_net_sum = np.zeros(N, dtype=np.float64)
+        day_early: list[tuple[int, np.ndarray, np.ndarray]] = []
+
         for t in range(max(rs, c - H), min(eval_end - 1, c) + 1):
             k = c - t
             yk = partial_cum[:, t, k]
@@ -159,24 +170,41 @@ def _run_expert_trajectories(
             if np.any(trig):
                 if k < H:
                     if not allow_negative_revisions:
-                        assert np.all(y_final[trig, t] > U_iss[trig, t] - 1e-9)
+                        assert np.all(y_obs_H[trig, t] > U_iss[trig, t] - 1e-9)
                     early_trig[trig, t] = True
-                eu = np.where(k < H, 1.0, (y_final[:, t] > U_iss[:, t]).astype(np.float64))
+                eu = np.where(k < H, 1.0, (y_obs_H[:, t] > U_iss[:, t]).astype(np.float64))
                 settled[trig, t] = True
                 settle_cnt[trig, t] += 1
                 tauU[trig, t] = k
-                if eta_f > 0.0:
-                    cU = np.clip(cU + eta_f * np.where(trig, eu - alpha, 0.0), q_min, q_max)
-                if k < H and eval_start <= t < eval_end:
-                    n_early_eval += int(trig.sum())
-            # Maturity reconciliation if a downward revision later invalidates an early trigger
+                upd = np.where(trig, eta_f * (eu - alpha), 0.0)
+                raw_net_sum += upd
+                if k < H:
+                    day_early.append((t, trig.copy(), upd.copy()))
+                    if eval_start <= t < eval_end:
+                        n_early_eval += int(trig.sum())
+
             if k == H and allow_negative_revisions:
-                false_t = early_trig[:, t] & (y_final[:, t] <= U_iss[:, t])
+                false_t = early_trig[:, t] & (y_obs_H[:, t] <= U_iss[:, t])
                 if np.any(false_t):
                     if eval_start <= t < eval_end:
                         n_false_eval += int(false_t.sum())
                     if reconcile_false_triggers and eta_f > 0.0:
-                        cU = np.clip(cU - eta_f * false_t.astype(np.float64), q_min, q_max)
+                        raw_net_sum -= np.where(false_t, early_applied[:, t] + eta_f * alpha, 0.0)
+
+        if eta_f > 0.0:
+            cU = np.clip(cU_prev + raw_net_sum, q_min, q_max)
+            if day_early:
+                actual_shift = cU - cU_prev
+                tot_early = np.zeros(N, dtype=np.float64)
+                for _, _, up in day_early:
+                    tot_early += up
+                scale = np.where(
+                    tot_early > 1e-12,
+                    np.clip(actual_shift / np.maximum(tot_early, 1e-12), 0.0, 1.0),
+                    1.0,
+                )
+                for t_e, trg_e, up_e in day_early:
+                    early_applied[trg_e, t_e] = (up_e * scale)[trg_e]
 
     assert np.all(settle_cnt[:, sl] == 1), "Accounting violation in ET expert"
     diag["n_early_triggers"] = int(n_early_eval)
@@ -203,8 +231,13 @@ def run_one_sided_conformal(
     run_start: int | None = None,
     allow_negative_revisions: bool = False,
     reconcile_false_triggers: bool = True,
+    y_eval: np.ndarray | None = None,
 ) -> dict:
-    """Run Static, Delayed-ACI, and ET-ACI across `etas`."""
+    """
+    Run Static, Delayed-ACI, and ET-ACI across `etas`.
+    `y_final` must be strictly causal horizon-H observable counts; optional `y_eval`
+    is used solely for out-of-sample scoring (e.g., 26w Dengue truth vs 8w updates).
+    """
     N, T, Hp1 = partial_cum.shape
     assert Hp1 - 1 == H
     assert eval_end + H <= T
@@ -212,17 +245,18 @@ def run_one_sided_conformal(
         assert np.all(partial_cum[:, eval_start:eval_end, :-1] <= partial_cum[:, eval_start:eval_end, 1:] + 1e-9)
         assert np.all(partial_cum[:, eval_start:eval_end, -1] <= y_final[:, eval_start:eval_end] + 1e-6)
 
+    y_score = y_final if y_eval is None else y_eval
     res_cal = np.log1p(np.maximum(y_final[:, cal_start:cal_end], 0.0)) - np.log1p(
         np.maximum(n_hat[:, cal_start:cal_end], 0.0)
     )
-    q0_U = max(float(np.quantile(res_cal, 1.0 - alpha)), 0.03)
+    q0_U = float(np.clip(max(float(np.quantile(res_cal, 1.0 - alpha)), 0.03), q_min, q_max))
     log_nhat = np.log1p(np.maximum(n_hat, 0.0))
     sl = slice(eval_start, eval_end)
 
     res: dict = {"q0_U": q0_U, "etas": list(etas), "Delayed-ACI": {}, "ET-ACI": {}}
     qU_stat = np.full((N, T), q0_U, dtype=np.float64)
     res["Static"] = _summarize_one_sided(
-        qU_stat, y_final, log_nhat, sl, alpha, window_masks, return_trajectories
+        qU_stat, y_score, log_nhat, sl, alpha, window_masks, return_trajectories
     )
     U_s = np.expm1(log_nhat + qU_stat)
     tauU_s = np.full((N, T), H, dtype=np.int64)
@@ -230,8 +264,8 @@ def run_one_sided_conformal(
         hit = (partial_cum[:, :, k] > U_s) & (tauU_s == H)
         tauU_s[hit] = k
     res["Static"]["tauU"] = tauU_s
-    res["Static"]["errU"] = y_final > U_s
-    res["Static"]["overshoot_s"] = (y_final + 1.0) / np.maximum(U_s + 1.0, 1.0)
+    res["Static"]["errU"] = y_score > U_s
+    res["Static"]["overshoot_s"] = (y_score + 1.0) / np.maximum(U_s + 1.0, 1.0)
 
     for eta in etas:
         ef = float(eta)
@@ -241,7 +275,7 @@ def run_one_sided_conformal(
             allow_negative_revisions=allow_negative_revisions,
             reconcile_false_triggers=reconcile_false_triggers,
         )
-        res["Delayed-ACI"][ef] = _summarize_one_sided(qU_d, y_final, log_nhat, sl, alpha, window_masks, return_trajectories)
+        res["Delayed-ACI"][ef] = _summarize_one_sided(qU_d, y_score, log_nhat, sl, alpha, window_masks, return_trajectories)
 
         qU_e, tauU_e, diag_e = _run_expert_trajectories(
             partial_cum, y_final, log_nhat, q0_U, H, eval_start, eval_end, ef,
@@ -249,7 +283,7 @@ def run_one_sided_conformal(
             allow_negative_revisions=allow_negative_revisions,
             reconcile_false_triggers=reconcile_false_triggers,
         )
-        et_out = _summarize_one_sided(qU_e, y_final, log_nhat, sl, alpha, window_masks, return_trajectories)
+        et_out = _summarize_one_sided(qU_e, y_score, log_nhat, sl, alpha, window_masks, return_trajectories)
         et_out["tauU"] = tauU_e
         et_out["diag"] = diag_e
         res["ET-ACI"][ef] = et_out
@@ -277,20 +311,19 @@ def run_dtaci_conformal(
     run_start: int | None = None,
     allow_negative_revisions: bool = False,
     reconcile_false_triggers: bool = True,
+    y_eval: np.ndarray | None = None,
 ) -> dict:
-    """
-    Parameter-free multi-expert exponential-weights mixture (Gibbs & Candès 2024 DtACI)
-    using strictly causal matured-loss updates.
-    """
+    """Parameter-free multi-expert mixture updating weights causally on `y_final` (lag-H)."""
     rs = eval_start if run_start is None else int(run_start)
     N, T, Hp1 = partial_cum.shape
     assert Hp1 - 1 == H
     assert eval_end + H <= T
 
+    y_score = y_final if y_eval is None else y_eval
     res_cal = np.log1p(np.maximum(y_final[:, cal_start:cal_end], 0.0)) - np.log1p(
         np.maximum(n_hat[:, cal_start:cal_end], 0.0)
     )
-    q0_U = max(float(np.quantile(res_cal, 1.0 - alpha)), 0.03)
+    q0_U = float(np.clip(max(float(np.quantile(res_cal, 1.0 - alpha)), 0.03), q_min, q_max))
     log_nhat = np.log1p(np.maximum(n_hat, 0.0))
     sl = slice(eval_start, eval_end)
     K = len(expert_etas)
@@ -304,10 +337,10 @@ def run_dtaci_conformal(
                 reconcile_false_triggers=reconcile_false_triggers,
             )[0]
             for eta in expert_etas
-        ], axis=0)  # (K, N, T)
+        ], axis=0)
 
         U_exps = np.expm1(log_nhat[None, :, :] + q_exps)
-        loss_exps = pinball_loss(y_final[None, :, :], U_exps, alpha=alpha)
+        loss_exps = pinball_loss(y_final[None, :, :], U_exps, alpha=alpha)  # causal lag-H loss!
 
         w = np.full((K, N), 1.0 / K, dtype=np.float64)
         q_mix = np.full((N, T), q0_U, dtype=np.float64)
@@ -321,7 +354,7 @@ def run_dtaci_conformal(
                 w_bar /= np.maximum(np.sum(w_bar, axis=0, keepdims=True), 1e-12)
                 w = (1.0 - sigma_mix) * w_bar + sigma_mix * (1.0 / K)
 
-        out = _summarize_one_sided(q_mix, y_final, log_nhat, sl, alpha, window_masks, return_trajectories)
+        out = _summarize_one_sided(q_mix, y_score, log_nhat, sl, alpha, window_masks, return_trajectories)
         out["final_weights_mean"] = w.mean(axis=1).tolist()
         return out
 
@@ -349,20 +382,18 @@ def run_nested_cv_conformal(
     q_max: float = Q_MAX_DEFAULT,
     run_start: int | None = None,
     allow_negative_revisions: bool = False,
+    y_eval: np.ndarray | None = None,
 ) -> dict:
-    """
-    Strictly causal forward nested cross-validation step-size selection:
-    on day c, selects the expert eta maximizing past matured performance
-    (minimum cumulative Pinball loss on matured targets ts in [rs, c - H]).
-    """
+    """Causal forward nested CV selecting minimum trailing matured Pinball loss."""
     rs = eval_start if run_start is None else int(run_start)
     N, T, Hp1 = partial_cum.shape
     assert Hp1 - 1 == H and eval_end + H <= T
 
+    y_score = y_final if y_eval is None else y_eval
     res_cal = np.log1p(np.maximum(y_final[:, cal_start:cal_end], 0.0)) - np.log1p(
         np.maximum(n_hat[:, cal_start:cal_end], 0.0)
     )
-    q0_U = max(float(np.quantile(res_cal, 1.0 - alpha)), 0.03)
+    q0_U = float(np.clip(max(float(np.quantile(res_cal, 1.0 - alpha)), 0.03), q_min, q_max))
     log_nhat = np.log1p(np.maximum(n_hat, 0.0))
     sl = slice(eval_start, eval_end)
     K = len(expert_etas)
@@ -381,21 +412,19 @@ def run_nested_cv_conformal(
 
         cum_loss = np.zeros((K, N), dtype=np.float64)
         q_sel = np.full((N, T), q0_U, dtype=np.float64)
-        sel_idx = np.full((N, T), 1, dtype=np.int64)  # default eta[1]=0.02 before first H days
+        warm_idx = min(2, K - 1)  # default 0.05 before first matured window
+        sel_idx = np.full((N, T), warm_idx, dtype=np.int64)
         row_idx = np.arange(N)
 
         for c in range(rs, eval_end):
-            if c - H >= rs + 7:
-                chosen = np.argmin(cum_loss, axis=0)
-            else:
-                chosen = np.full(N, min(2, K - 1), dtype=np.int64)  # default 0.05 warm-up
+            chosen = np.argmin(cum_loss, axis=0) if (c - H >= rs + 7) else np.full(N, warm_idx, dtype=np.int64)
             q_sel[:, c] = q_exps[chosen, row_idx, c]
             sel_idx[:, c] = chosen
             ts = c - H
             if ts >= rs:
                 cum_loss += loss_exps[:, :, ts]
 
-        out = _summarize_one_sided(q_sel, y_final, log_nhat, sl, alpha, window_masks)
+        out = _summarize_one_sided(q_sel, y_score, log_nhat, sl, alpha, window_masks)
         out["selected_eta_mean"] = float(np.asarray(expert_etas)[sel_idx[:, sl]].mean())
         return out
 
@@ -420,19 +449,21 @@ def run_two_sided_conformal(
     alpha: float = ALPHA_DEFAULT,
     q_min: float = Q_MIN_DEFAULT,
     q_max: float = Q_MAX_DEFAULT,
+    y_eval: np.ndarray | None = None,
 ) -> dict:
-    """Two-sided 90% prediction bands (alpha_U = alpha_L = alpha / 2) with qL >= 0.02 floor."""
+    """Two-sided 90% prediction bands (alpha_U = alpha_L = alpha / 2) with single daily projection."""
     N, T, Hp1 = partial_cum.shape
     assert Hp1 - 1 == H
     assert eval_end + H <= T
 
+    y_score = y_final if y_eval is None else y_eval
     res_cal = np.log1p(np.maximum(y_final[:, cal_start:cal_end], 0.0)) - np.log1p(
         np.maximum(n_hat[:, cal_start:cal_end], 0.0)
     )
     a_u = alpha / 2.0
     a_l = alpha / 2.0
-    q0_U = max(float(np.quantile(res_cal, 1.0 - a_u)), 0.03)
-    q0_L = max(float(-np.quantile(res_cal, a_l)), 0.03)
+    q0_U = float(np.clip(max(float(np.quantile(res_cal, 1.0 - a_u)), 0.03), q_min, q_max))
+    q0_L = float(np.clip(max(float(-np.quantile(res_cal, a_l)), 0.03), 0.02, q_max))
     log_nhat = np.log1p(np.maximum(n_hat, 0.0))
     y0 = partial_cum[:, :, 0]
     sl = slice(eval_start, eval_end)
@@ -440,9 +471,9 @@ def run_two_sided_conformal(
     def summ_2s(qU_tr: np.ndarray, qL_tr: np.ndarray) -> dict:
         U = np.expm1(log_nhat + qU_tr)
         L = np.minimum(np.maximum(y0, np.expm1(log_nhat - qL_tr)), U)
-        cov = ((y_final >= L) & (y_final <= U)).astype(np.float64)
+        cov = ((y_score >= L) & (y_score <= U)).astype(np.float64)
         w2 = np.log1p(np.maximum(U, 0.0)) - np.log1p(np.maximum(L, 0.0))
-        is90 = _interval_score(L, U, y_final, alpha=alpha)
+        is90 = _interval_score(L, U, y_score, alpha=alpha)
         out = {
             "overall": {"cov_mean": float(cov[:, sl].mean()), "width_mean": float(w2[:, sl].mean()),
                         "qU_mean": float(qU_tr[:, sl].mean()), "score_mean": float(is90[:, sl].mean())},
@@ -487,6 +518,8 @@ def run_two_sided_conformal(
                 Uc = np.expm1(log_nhat[:, c] + cU)
                 U_iss[:, c] = Uc
                 L_iss[:, c] = np.minimum(np.maximum(y0[:, c], np.expm1(log_nhat[:, c] - cL)), Uc)
+            net_u = np.zeros(N, dtype=np.float64)
+            net_l = np.zeros(N, dtype=np.float64)
             for t in range(max(eval_start, c - H), min(eval_end - 1, c) + 1):
                 k = c - t
                 yk = partial_cum[:, t, k]
@@ -495,15 +528,16 @@ def run_two_sided_conformal(
                     eu = np.where(k < H, 1.0, (y_final[:, t] > U_iss[:, t]).astype(np.float64))
                     sU[trigU, t] = True
                     cntU[trigU, t] += 1
-                    if ef > 0.0:
-                        cU = np.clip(cU + ef * np.where(trigU, eu - a_u, 0.0), q_min, q_max)
+                    net_u += np.where(trigU, ef * (eu - a_u), 0.0)
                 trigL = (~sL[:, t]) & ((yk >= L_iss[:, t]) | (k == H))
                 if np.any(trigL):
                     el = np.where(k < H, 0.0, (y_final[:, t] < L_iss[:, t]).astype(np.float64))
                     sL[trigL, t] = True
                     cntL[trigL, t] += 1
-                    if ef > 0.0:
-                        cL = np.clip(cL + ef * np.where(trigL, el - a_l, 0.0), 0.02, q_max)
+                    net_l += np.where(trigL, ef * (el - a_l), 0.0)
+            if ef > 0.0:
+                cU = np.clip(cU + net_u, q_min, q_max)
+                cL = np.clip(cL + net_l, 0.02, q_max)
         assert np.all(cntU[:, sl] == 1) and np.all(cntL[:, sl] == 1)
         res["ET-ACI"][ef] = summ_2s(qU_e, qL_e)
 
