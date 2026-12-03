@@ -1,8 +1,10 @@
 """
-Standalone data loaders, causal weekday-aware multi-lag RKI nowcasters, and
-controlled Shift-vs-Withholding shock injectors.
-
-Reads ONLY from `data/rki_clean_triangles.npz` (self-contained, zero sibling dependency).
+Standalone data loaders and causal nowcasters for:
+  1. German RKI COVID-19 hospitalizations (preprocessed D=21 & D=40; raw signed increments;
+     finalized 80+d truth totals)
+  2. Puerto Rico Dengue weekly reporting triangles (`NobBS::denguedat`, D=8 weeks,
+     26-week finalized totals)
+  3. Controlled Shift-vs-Withholding shock injectors on RKI panels
 """
 from __future__ import annotations
 
@@ -16,7 +18,7 @@ SRC_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJ_DIR = os.path.dirname(SRC_DIR)
 DATA_DIR = os.path.join(PROJ_DIR, "data")
 
-DELAY_MAX = 21  # lags 0..21 (22 columns)
+DELAY_MAX = 21
 GI_MAX = 14
 
 
@@ -26,46 +28,74 @@ def _compute_generation_interval(mean_gi: float = 4.8, sd_gi: float = 2.3, gi_ma
     scale = (sd_gi ** 2) / mean_gi
     w = scipy_gamma.pdf(g, a=shape, scale=scale)
     w = np.maximum(w, 1e-12)
-    w /= w.sum()
-    return w
+    return w / w.sum()
 
 
 W_GI: np.ndarray = _compute_generation_interval(4.8, 2.3, GI_MAX)
 
 
 def load_rki_continuous() -> dict:
-    """Load complete consecutive 1,334-day RKI panels (DE 00+, 16 States 00+, DE 6 age strata)."""
-    npz_path = os.path.join(DATA_DIR, "rki_clean_triangles.npz")
-    d = np.load(npz_path, allow_pickle=False)
-    de_00 = d["de_00plus"].astype(np.float64)       # (1334, 22)
-    states_00 = d["states_00plus"].astype(np.float64)  # (16, 1334, 22)
-    de_ages = d["de_ages"].astype(np.float64)       # (6, 1334, 22)
-    mats = np.concatenate([de_00[None, :, :], states_00], axis=0)  # (17, 1334, 22)
-    locs = ["DE"] + d["state_names"].astype(str).tolist()
+    """Load complete consecutive RKI panels (D=21 1,334d + D=40 1,315d + 80+d finalized totals)."""
+    d = np.load(os.path.join(DATA_DIR, "rki_clean_triangles.npz"), allow_pickle=False)
+    de_00 = d["de_00plus"].astype(np.float64)
+    states_00 = d["states_00plus"].astype(np.float64)
+    de_ages = d["de_ages"].astype(np.float64)
     return {
-        "locs": locs,
-        "mats": mats,
         "de_00plus": de_00,
+        "de_final_80plus": d["de_final_80plus"].astype(np.float64),
         "states_00plus": states_00,
+        "states_final_80plus": d["states_final_80plus"].astype(np.float64),
         "state_names": d["state_names"].astype(str).tolist(),
         "de_ages": de_ages,
         "age_names": d["age_names"].astype(str).tolist(),
         "dow": d["dow"].astype(np.int64),
         "dates": d["dates"].astype(str),
+        "de_d40": d["de_d40"].astype(np.float64),
+        "states_d40": d["states_d40"].astype(np.float64),
+        "dow_d40": d["dow_d40"].astype(np.int64),
+        "dates_d40": d["dates_d40"].astype(str),
+    }
+
+
+def load_rki_raw() -> dict:
+    """Load raw un-preprocessed KIT RKI triangles with exact signed increments preserved."""
+    d = np.load(os.path.join(DATA_DIR, "rki_raw_triangles.npz"), allow_pickle=False)
+    return {
+        "de_00plus": d["de_00plus"].astype(np.float64),
+        "de_final_80plus": d["de_final_80plus"].astype(np.float64),
+        "states_00plus": d["states_00plus"].astype(np.float64),
+        "states_final_80plus": d["states_final_80plus"].astype(np.float64),
+        "state_names": d["state_names"].astype(str).tolist(),
+        "dow": d["dow"].astype(np.int64),
+        "dates": d["dates"].astype(str),
+        "de_d40": d["de_d40"].astype(np.float64),
+        "states_d40": d["states_d40"].astype(np.float64),
+        "dow_d40": d["dow_d40"].astype(np.int64),
+        "dates_d40": d["dates_d40"].astype(str),
+    }
+
+
+def load_pr_dengue() -> dict:
+    """Load Puerto Rico Dengue weekly reporting triangle (`NobBS::denguedat`, D=8 weeks)."""
+    d = np.load(os.path.join(DATA_DIR, "pr_dengue_triangle.npz"), allow_pickle=False)
+    return {
+        "weekly_inc": d["weekly_inc"].astype(np.float64),  # (1069, 9)
+        "y_ov": d["y_ov"].astype(np.float64),              # (1069,)
+        "dates": d["dates"].astype(str),
     }
 
 
 def inject_shock(
-    mats: np.ndarray,   # (N, L_win, 22)
+    mats: np.ndarray,   # (N, L_win, D+1)
     t_shock: int,
-    kind: str,          # "none" | "step3" | "step5" | "drift4" | "freeze5" | "freeze7" | "step3_freeze5"
+    kind: str,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
     Inject Shift-type (`step3`, `step5`, `drift4`), Withholding-type (`freeze5`, `freeze7`),
     or Combined (`step3_freeze5`) shocks starting at local day `t_shock`.
-    Preserves total finalized counts via `y_overflow`.
     """
-    N, L_win, _ = mats.shape
+    N, L_win, Dp1 = mats.shape
+    H = Dp1 - 1
     Y = mats.copy()
     y_ov = np.zeros((N, L_win), dtype=np.float64)
     if kind == "none":
@@ -75,22 +105,22 @@ def inject_shock(
         for t in range(t_shock, L_win):
             orig = Y[:, t, :].copy()
             shifted = np.zeros_like(orig)
-            shifted[:, sh:] = orig[:, : DELAY_MAX + 1 - sh]
-            y_ov[:, t] += orig[:, DELAY_MAX + 1 - sh :].sum(axis=1)
+            shifted[:, sh:] = orig[:, : Dp1 - sh]
+            y_ov[:, t] += orig[:, Dp1 - sh :].sum(axis=1)
             Y[:, t, :] = shifted
 
     def apply_freeze(L: int, retention: float = 0.15) -> None:
         dump_day = t_shock + L
-        for t in range(max(0, t_shock - DELAY_MAX), min(L_win, dump_day)):
+        for t in range(max(0, t_shock - H), min(L_win, dump_day)):
             for r_f in range(t_shock, dump_day):
                 d_orig = r_f - t
-                if 0 <= d_orig <= DELAY_MAX:
+                if 0 <= d_orig <= H:
                     cnt = Y[:, t, d_orig]
                     kept = np.floor(cnt * retention)
                     moved = cnt - kept
                     Y[:, t, d_orig] = kept
                     d_new = dump_day - t
-                    if 0 <= d_new <= DELAY_MAX:
+                    if 0 <= d_new <= H:
                         Y[:, t, d_new] += moved
                     else:
                         y_ov[:, t] += moved
@@ -107,12 +137,12 @@ def inject_shock(
             orig = Y[:, t, :].copy()
             shifted = np.zeros_like(orig)
             part0, part1 = orig * (1.0 - frac), orig * frac
-            if k0 <= DELAY_MAX:
-                shifted[:, k0:] += part0[:, : DELAY_MAX + 1 - k0]
-                y_ov[:, t] += part0[:, DELAY_MAX + 1 - k0 :].sum(axis=1)
-            if k0 + 1 <= DELAY_MAX:
-                shifted[:, k0 + 1 :] += part1[:, : DELAY_MAX - k0]
-                y_ov[:, t] += part1[:, DELAY_MAX - k0 :].sum(axis=1)
+            if k0 <= H:
+                shifted[:, k0:] += part0[:, : Dp1 - k0]
+                y_ov[:, t] += part0[:, Dp1 - k0 :].sum(axis=1)
+            if k0 + 1 <= H:
+                shifted[:, k0 + 1 :] += part1[:, : H - k0]
+                y_ov[:, t] += part1[:, H - k0 :].sum(axis=1)
             Y[:, t, :] = shifted
     elif kind == "freeze5":
         apply_freeze(5)
@@ -128,22 +158,25 @@ def inject_shock(
 
 
 def build_7d_nowcasts(
-    Y_inc: np.ndarray,      # (N, L_win, 22)
+    Y_inc: np.ndarray,      # (N, L_win, H+1)
     y_ov: np.ndarray,       # (N, L_win)
     dow: np.ndarray,        # (L_win,)
     model_type: str,        # "CL-7d" | "B1-CL-7d"
     freeze_at: int | None = None,
-    min_c: int = 90,
+    min_c: int = 40,
+    delay_max: int = 21,
 ) -> dict:
     """
-    Build causal 7-day rolling-sum point nowcasts `S_hat`, monotone partial sums `partial_cum`,
-    finalized sums `S_true`, causal denominator `Omega_hat`, and true denominator `Omega_true`.
+    Build causal 7-day rolling-sum point nowcasts `S_hat`, partial sums `partial_cum`,
+    horizon-finalized sums `S_true`, causal denominator `Omega_hat`, and `Omega_true`.
     """
-    N, L_win, _ = Y_inc.shape
+    N, L_win, Dp1 = Y_inc.shape
+    H = Dp1 - 1
+    assert H == delay_max
     cum = np.cumsum(Y_inc, axis=2)
-    y_final = cum[:, :, -1] + y_ov
+    y_final = np.maximum(cum[:, :, -1] + y_ov, 0.0)
 
-    partial_cum = np.zeros((N, L_win, DELAY_MAX + 1), dtype=np.float64)
+    partial_cum = np.zeros((N, L_win, H + 1), dtype=np.float64)
     S_true = np.zeros((N, L_win), dtype=np.float64)
     S_hat = np.zeros((N, L_win), dtype=np.float64)
     Omega_true = np.full((N, L_win), np.nan, dtype=np.float64)
@@ -154,11 +187,11 @@ def build_7d_nowcasts(
 
     for c in range(6, L_win):
         S_true[:, c] = y_final[:, c - 6 : c + 1].sum(axis=1)
-        for k in range(DELAY_MAX + 1):
+        for k in range(H + 1):
             s_k = np.zeros(N, dtype=np.float64)
             for u in range(7):
-                s_k += cum[:, c - u, min(u + k, DELAY_MAX)]
-            partial_cum[:, c, k] = s_k
+                s_k += cum[:, c - u, min(u + k, H)]
+            partial_cum[:, c, k] = np.maximum(s_k, 0.0)
 
     inf_true = np.zeros((N, L_win), dtype=np.float64)
     for s in range(G, L_win):
@@ -169,14 +202,15 @@ def build_7d_nowcasts(
     w_exp = np.exp(-np.arange(34, -1, -1) / 14.0)
     cached_ref = -1
     cached_F = None
+    start_c = max(min_c, H + 14)
 
-    for c in range(min_c, L_win):
+    for c in range(start_c, L_win):
         c_ref = min(c, freeze_at - 1) if freeze_at is not None else c
         if c_ref != cached_ref:
+            m_end = c_ref - H
+            m_start = max(0, m_end - 90)
             if model_type == "CL-7d":
-                m_end = c_ref - DELAY_MAX
-                m_start = max(0, m_end - 90)
-                F_wd = np.empty((N, 7, DELAY_MAX + 1), dtype=np.float64)
+                F_wd = np.empty((N, 7, H + 1), dtype=np.float64)
                 for d_idx in range(7):
                     md = dow[m_start:m_end] == d_idx
                     den = y_final[:, m_start:m_end][:, md].sum(axis=1, keepdims=True)
@@ -184,28 +218,26 @@ def build_7d_nowcasts(
                     F_wd[:, d_idx, :] = np.clip((num + 0.5) / (den + 1.0), 0.05, 0.999)
                 cached_F = F_wd
             elif model_type == "B1-CL-7d":
-                f_hat = np.ones((N, DELAY_MAX), dtype=np.float64)
+                f_hat = np.ones((N, H), dtype=np.float64)
                 c_prior = 2.0
-                for d in range(DELAY_MAX):
+                for d in range(H):
                     t_end = c_ref - (d + 1)
                     t_start = max(0, t_end - 34)
                     w = w_exp[-(t_end - t_start + 1) :]
-                    A_d = (cum[:, t_start : t_end + 1, d] * w[None, :]).sum(axis=1)
-                    B_d = (cum[:, t_start : t_end + 1, d + 1] * w[None, :]).sum(axis=1)
+                    A_d = np.maximum((cum[:, t_start : t_end + 1, d] * w[None, :]).sum(axis=1), 0.0)
+                    B_d = np.maximum((cum[:, t_start : t_end + 1, d + 1] * w[None, :]).sum(axis=1), 0.0)
                     f_hat[:, d] = np.maximum((B_d + c_prior) / (A_d + c_prior), 1.0)
                 inv_f = 1.0 / np.maximum(f_hat, 1.0)
-                F_cl = np.ones((N, DELAY_MAX + 1), dtype=np.float64)
+                F_cl = np.ones((N, H + 1), dtype=np.float64)
                 F_cl[:, :-1] = np.cumprod(inv_f[:, ::-1], axis=1)[:, ::-1]
                 F_cl = np.clip(F_cl, 0.03, 1.0)
 
-                m_end = c_ref - DELAY_MAX
-                m_start = max(0, m_end - 90)
                 ov_F = np.clip(
                     (cum[:, m_start:m_end, :].sum(axis=1) + 0.5)
                     / (y_final[:, m_start:m_end].sum(axis=1, keepdims=True) + 1.0),
                     0.05, 0.999,
                 )
-                wd_rat = np.ones((N, 7, DELAY_MAX + 1), dtype=np.float64)
+                wd_rat = np.ones((N, 7, H + 1), dtype=np.float64)
                 for d_idx in range(7):
                     md = dow[m_start:m_end] == d_idx
                     fd = np.clip(
@@ -223,16 +255,15 @@ def build_7d_nowcasts(
         s_hat = np.zeros(N, dtype=np.float64)
         for u in range(7):
             t_ref = c - u
-            y_tu = cum[:, t_ref, u]
+            y_tu = np.maximum(cum[:, t_ref, u], 0.0)
             fu = F_wd[:, int(dow[t_ref]), u]
             s_hat += np.maximum((y_tu + 0.5) / fu - 0.5, y_tu)
         S_hat[:, c] = s_hat
 
-        # Causal infectiousness denominator Omega_hat using lags 1..20
         y_past = np.empty((N, 20), dtype=np.float64)
         for idx_s, s_ref in enumerate(range(c - 20, c)):
             h_s = c - s_ref
-            y_sh = cum[:, s_ref, h_s]
+            y_sh = np.maximum(cum[:, s_ref, h_s], 0.0)
             f_sh = F_wd[:, int(dow[s_ref]), h_s]
             y_past[:, idx_s] = np.maximum((y_sh + 0.5) / f_sh - 0.5, y_sh)
         om = np.zeros(N, dtype=np.float64)
@@ -249,4 +280,39 @@ def build_7d_nowcasts(
         "Omega_hat": Omega_hat,
         "Lambda_true": S_true / np.maximum(Omega_true, 1.0),
         "Lambda_hat": S_hat / np.maximum(Omega_hat, 1.0),
+    }
+
+
+def build_weekly_dengue_nowcasts(
+    weekly_inc: np.ndarray,  # (T_w, 9) lags 0..8 weeks
+    y_ov: np.ndarray,        # (T_w,) counts >8 weeks (exact 26w finalized residual)
+    delay_max: int = 8,
+    min_c: int = 64,
+    roll_train: int = 52,
+) -> dict:
+    """
+    Causal trailing-52-week empirical chain-ladder nowcaster on weekly Puerto Rico
+    Dengue incidence (`NobBS::denguedat`), evaluated against exact 26-week finalized
+    counts `y_final = cum[:, -1] + y_ov`.
+    """
+    T_w, Dp1 = weekly_inc.shape
+    H = Dp1 - 1
+    assert H == delay_max
+    cum = np.cumsum(weekly_inc, axis=1)  # (T_w, 9)
+    y_final = cum[:, -1] + y_ov          # (T_w,)
+    N_hat = np.zeros(T_w, dtype=np.float64)
+
+    for c in range(min_c, T_w):
+        m_end = c - H
+        m_start = max(0, m_end - roll_train)
+        den = y_final[m_start:m_end].sum()
+        num = cum[m_start:m_end, 0].sum()
+        F0 = float(np.clip((num + 0.5) / (den + 1.0), 0.05, 0.999))
+        y_c0 = cum[c, 0]
+        N_hat[c] = max((y_c0 + 0.5) / F0 - 0.5, y_c0)
+
+    return {
+        "partial_cum": cum[None, :, :],       # (1, T_w, 9)
+        "y_final": y_final[None, :],          # (1, T_w)
+        "N_hat": N_hat[None, :],              # (1, T_w)
     }

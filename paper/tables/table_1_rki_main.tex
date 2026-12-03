@@ -1,22 +1,33 @@
 \begin{table}[!tbp]
 \centering\footnotesize
-\setlength{\tabcolsep}{2.5pt}
-\caption{Continuous real German RKI worst-10\% natural stress waves (pre-registered selection by pre-calibrated Static error rate). Unclamped signed nominal gaps ($\mathrm{cov}-90\%$), 28-day joint block-bootstrap 95\% CIs for ET$-$Delayed coverage gain at matched discrete width, and minimum ET width achieving Delayed-ACI peak coverage.}
+\setlength{\tabcolsep}{2.4pt}
+\caption{Complete German RKI evaluation ($1{,}133$ evaluation days, $D=21$): full sample vs.\ calendar-exogenous winter/variant waves across all six region/model combinations (external frozen $B_5$-NPE appears in Supplementary Table~\ref{S-tab:s5_retro}). Metrics show coverage (Pinball loss), comparing fixed $\eta = 0.10$, parameter-free \texttt{DtACI}, \texttt{Static}, and rolling empirical intervals (\texttt{Emp-Roll}).}
 \label{tab:rki_main}
 \resizebox{\textwidth}{!}{%
-\begin{tabular}{@{}llrrrrrr@{}}
+\begin{tabular}{@{}lllrrrrrr@{}}
 \toprule
-Panel \& Base & Target & Static & Delayed peak ($w_D$) & ET interp ($w_D$) & ET$-$Del (95\% block CI) & Beat width ($w_{\mathrm{ET}}/w_D$) \\
+Panel \& Base & Target & Window & Static (pb) & Emp-Roll (pb) & Del $\eta{=}0.10$ & ET $\eta{=}0.10$ & Del-DtACI & ET-DtACI \\
 \midrule
-16 States CL-7d & $S_t$ & 54.2\% & 80.5\% (1.107) & 86.2\% (-3.8\,pp) & +4.3 [-2.8, +11.8] & 0.566 (0.51$\times$) \\
-16 States CL-7d & $\Lambda_t$ & 67.7\% & 82.9\% (0.782) & 88.6\% (-1.4\,pp) & +3.7 [-3.7, +10.9] & 0.345 (0.44$\times$) \\
-16 States $B_1$ & $S_t$ & 64.2\% & 84.1\% (1.095) & 86.9\% (-3.1\,pp) & +0.3 [-4.6, +5.8] & 0.927 (0.85$\times$) \\
-16 States $B_1$ & $\Lambda_t$ & 77.3\% & 86.0\% (0.775) & 88.7\% (-1.3\,pp) & +0.6 [-4.1, +5.4] & 0.634 (0.82$\times$) \\
-DE 6 Age CL-7d & $S_t$ & 83.2\% & 87.2\% (1.220) & 92.6\% (+2.6\,pp) & +5.4 [-2.3, +16.0] & 0.778 (0.64$\times$) \\
-DE 6 Age CL-7d & $\Lambda_t$ & 88.7\% & 86.9\% (0.880) & 93.6\% (+3.6\,pp) & +6.7 [-0.8, +17.3] & 0.095 (0.11$\times$) \\
-DE $B_1$ & $S_t$ & 75.0\% & 84.8\% (1.385) & 93.8\% (+3.7\,pp) & +8.9 [-7.1, +30.4] & 0.252 (0.18$\times$) \\
-DE $B_1$ & $\Lambda_t$ & 83.0\% & 87.5\% (0.996) & 94.6\% (+4.6\,pp) & +7.1 [-10.7, +35.7] & 0.132 (0.13$\times$) \\
-DE $B_5$-NPE (SBI) & $S_t$ & 79.5\% & 87.5\% (0.531) & 90.9\% (+0.9\,pp) & +3.6 [-17.0, +28.6] & 0.535 (1.01$\times$) \\
+DE CL-7d & $S_t$ & Full (1,133d) & 98.6\% (0.023) & 88.8\% (0.018) & 89.4\% (0.093) & 89.8\% (0.039) & 94.4\% (0.023) & 96.2\% (0.024) \\
+DE CL-7d & $S_t$ & Winter waves & 99.0\% (0.021) & 90.6\% (0.017) & 87.5\% (0.108) & 90.9\% (0.049) & 93.2\% (0.025) & 96.9\% (0.027) \\
+DE CL-7d & $\Lambda_t$ & Winter waves & 99.2\% (0.010) & -- & 87.0\% (0.067) & 89.4\% (0.028) & 94.3\% (0.012) & 96.9\% (0.013) \\
+\addlinespace
+DE $B_1$ & $S_t$ & Full (1,133d) & 95.0\% (0.019) & 88.4\% (0.019) & 89.9\% (0.080) & 89.9\% (0.030) & 93.6\% (0.023) & 95.8\% (0.024) \\
+DE $B_1$ & $S_t$ & Winter waves & 96.6\% (0.017) & 88.3\% (0.016) & 88.1\% (0.100) & 91.2\% (0.032) & 92.5\% (0.024) & 95.8\% (0.026) \\
+\addlinespace
+16 States CL-7d & $S_t$ & Full (1,133d) & 89.6\% (0.037) & 86.0\% (0.039) & 89.6\% (0.084) & 90.0\% (0.049) & 92.9\% (0.043) & 93.9\% (0.042) \\
+16 States CL-7d & $S_t$ & Winter waves & 87.2\% (0.034) & 86.1\% (0.037) & 87.9\% (0.085) & 88.8\% (0.049) & 91.5\% (0.043) & 94.4\% (0.041) \\
+16 States CL-7d & $\Lambda_t$ & Winter waves & 90.2\% (0.013) & -- & 87.1\% (0.049) & 88.6\% (0.025) & 92.6\% (0.021) & 95.2\% (0.020) \\
+\addlinespace
+16 States $B_1$ & $S_t$ & Full (1,133d) & 90.6\% (0.035) & 87.5\% (0.037) & 89.6\% (0.073) & 89.9\% (0.048) & 92.8\% (0.040) & 93.3\% (0.041) \\
+16 States $B_1$ & $S_t$ & Winter waves & 89.4\% (0.033) & 86.9\% (0.035) & 86.2\% (0.076) & 89.2\% (0.048) & 91.4\% (0.039) & 93.4\% (0.040) \\
+16 States $B_1$ & $\Lambda_t$ & Winter waves & 93.1\% (0.013) & -- & 87.3\% (0.042) & 91.3\% (0.023) & 93.7\% (0.018) & 95.9\% (0.019) \\
+\addlinespace
+DE 6 Age CL-7d & $S_t$ & Full (1,133d) & 97.6\% (0.028) & 88.1\% (0.024) & 89.5\% (0.090) & 90.0\% (0.042) & 94.4\% (0.030) & 95.5\% (0.031) \\
+DE 6 Age CL-7d & $S_t$ & Winter waves & 97.6\% (0.022) & 88.7\% (0.020) & 86.3\% (0.101) & 89.4\% (0.043) & 93.6\% (0.028) & 96.8\% (0.029) \\
+\addlinespace
+DE 6 Age $B_1$ & $S_t$ & Full (1,133d) & 94.7\% (0.025) & 88.3\% (0.024) & 89.8\% (0.077) & 89.9\% (0.040) & 94.0\% (0.029) & 95.0\% (0.030) \\
+DE 6 Age $B_1$ & $S_t$ & Winter waves & 95.8\% (0.019) & 88.9\% (0.019) & 84.2\% (0.081) & 88.7\% (0.039) & 92.7\% (0.026) & 95.8\% (0.027) \\
 \bottomrule
 \end{tabular}}
 \end{table}

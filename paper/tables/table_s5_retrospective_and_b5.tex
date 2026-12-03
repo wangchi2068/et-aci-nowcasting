@@ -1,0 +1,18 @@
+\begin{table}[!tbp]
+\centering\footnotesize
+\setlength{\tabcolsep}{2.8pt}
+\caption{External frozen neural posterior check (\texttt{B5-NPE}, architecture documented in \texttt{data/b5\_model\_config.json}) and retrospective descriptive stress-block diagnostic (top-10\% non-overlapping 14-day blocks ranked ex-post by Static error; reported solely as a descriptive historical diagnostic).}
+\label{tab:s5_retro}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+Analysis / Panel & Window & Static (pb) & Del $\eta{=}0.10$ ($w$) & ET $\eta{=}0.10$ ($w$) & Del-DtACI (pb) & ET-DtACI (pb) \\
+\midrule
+DE $B_5$-NPE (ext.\ ckpt) & Overall & 97.5\% (0.026) & 90.1\% (0.484) & 90.1\% (0.158) & 97.0\% (0.027) & 97.4\% (0.026) \\
+DE $B_5$-NPE (ext.\ ckpt) & Winter waves & 95.6\% (0.024) & 86.5\% (0.562) & 89.4\% (0.243) & 94.3\% (0.033) & 97.4\% (0.031) \\
+DE $B_5$-NPE (retro.\ blocks) & Retro.\ top-10\% & 79.5\% (0.024) & 81.2\% (0.321) & 76.8\% (0.199) & 83.9\% (0.032) & 87.5\% (0.037) \\
+16 States CL-7d (retro.\ blocks) & Retro.\ top-10\% & 54.2\% (0.076) & 77.2\% (0.555) & 76.7\% (0.367) & 73.0\% (0.060) & 78.5\% (0.059) \\
+16 States $B_1$ (retro.\ blocks) & Retro.\ top-10\% & 64.2\% (0.070) & 75.3\% (0.440) & 75.2\% (0.285) & 76.0\% (0.061) & 75.9\% (0.064) \\
+\bottomrule
+\end{tabular}}
+\end{table}

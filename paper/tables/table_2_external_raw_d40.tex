@@ -1,0 +1,22 @@
+\begin{table}[!tbp]
+\centering\footnotesize
+\setlength{\tabcolsep}{2.6pt}
+\caption{External validation and horizon/preprocessing sensitivity: (top) Puerto Rico Dengue weekly incidence ($N_t$, $D=8$ weeks, exact 26-week finalized totals, 957 evaluation weeks); (middle) raw un-preprocessed 16-state RKI preserving signed negative increments ($0.59\%$ cells $<0$, maturity-reconciled); (bottom) extended RKI horizon ($D=40$\,d) and $D=21$\,d bounds scored against $80{+}$d finalized counts.}
+\label{tab:external_raw_d40}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+Dataset / Sensitivity & Window & Static (pb) & Emp-Roll (pb) & Del $\eta{=}0.10$ ($w$) & ET $\eta{=}0.10$ ($w$) & Del-DtACI (pb) & ET-DtACI (pb) \\
+\midrule
+PR Dengue ($D=8$w) & Overall (957w) & 83.9\% (0.175) & 86.8\% (0.168) & 88.8\% (1.249) & 88.8\% (1.216) & 87.5\% (0.172) & 90.0\% (0.158) \\
+PR Dengue ($D=8$w) & Aug--Dec High (394w) & 73.6\% (0.227) & 78.4\% (0.198) & 80.2\% (1.198) & 79.4\% (1.195) & 76.9\% (0.195) & 81.7\% (0.180) \\
+\midrule
+Raw RKI ($D=21$d) & Overall (1,133d) & 89.4\% (0.037) & -- & 89.5\% (0.591) & 90.0\% (0.268) & 92.8\% (0.043) & 93.9\% (0.043) \\
+Raw RKI ($D=21$d) & Winter waves & 86.7\% (0.035) & 85.9\% (0.037) & 88.5\% (0.654) & 89.6\% (0.317) & 91.6\% (0.043) & 94.4\% (0.043) \\
+\midrule
+RKI Extended ($D=40$d) & Overall (1,095d) & 76.1\% (0.046) & -- & 88.8\% (1.043) & 90.1\% (0.289) & 92.8\% (0.055) & 94.5\% (0.046) \\
+RKI Extended ($D=40$d) & Winter waves & 69.5\% (0.051) & 85.3\% (0.042) & 86.6\% (1.016) & 90.0\% (0.385) & 90.3\% (0.060) & 95.0\% (0.047) \\
+$D{=}21$ vs $80{+}$d truth & Overall / Winter & -- & -- & 82.4\% / 81.2\% & 81.4\% / 79.7\% & -- & -- \\
+\bottomrule
+\end{tabular}}
+\end{table}

@@ -1,6 +1,6 @@
 MIT License
 
-Copyright (c) 2026 Author(s)
+Copyright (c) 2026 ET-ACI Nowcasting Contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -21,8 +21,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ---
-Note on bundled data extracts (`data/rki_clean_triangles.npz` and derived files):
-The German RKI COVID-19 hospitalization counts are derived from the public
-KITmetricslab hospitalization nowcast hub preprocessed dataset (no explicit
-upstream licence stated; included strictly for non-commercial academic
-reproducibility). Reuse beyond verification should follow upstream terms.
+Upstream Dataset Terms:
+1. German RKI COVID-19 hospitalization counts derive from the public KITmetricslab
+   hospitalization-nowcast-hub repository (RKI data CC-BY-4.0; KITmetricslab code MIT).
+2. Puerto Rico Dengue weekly reporting triangle derives from the public CRAN `NobBS`
+   package `denguedat` example dataset (GPL-3; McGough et al., 2020).

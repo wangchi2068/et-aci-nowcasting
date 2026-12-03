@@ -1,7 +1,12 @@
 \section*{Declarations}
 
-\subsection*{Data and Code Availability}
-All source code, unit tests, experiment scripts, staged SHA-256-verified datasets, and manuscript verification tools are self-contained in this repository (\texttt{reproduce.py}). The German COVID-19 hospitalization reporting triangles (\texttt{data/rki\_clean\_triangles.npz}, SHA-256 \nolinkurl{478deee9cd3c9cf5d150c13a7c0721ad59595754e790aa1d385f54c5480b2984}) derive from the public KITmetricslab hospitalization nowcast hub preprocessed archive~\cite{wolffram2023collaborative}. All code is released under the MIT licence (\texttt{LICENSE}); reuse terms for the redistributed RKI data extract follow the upstream repository.
+\subsection*{Data Availability, Provenance, and Upstream Licenses}
+All source code, $11$ unit tests, experiment scripts, SHA-256-verified datasets, and manuscript verifiers are self-contained in the project repository (\texttt{reproduce.py}). Two public surveillance datasets are redistributed strictly for academic reproducibility:
+\begin{enumerate}[leftmargin=1.4em]
+  \item \textbf{German RKI COVID-19 hospitalizations:} Preprocessed archive (\nolinkurl{data/rki_clean_triangles.npz}, SHA-256 \nolinkurl{e35fa8745926988b48950f4c2da12abd76ecdc3e697c0f91e5aa61c67eecb00e}) and raw signed-increment archive (\nolinkurl{data/rki_raw_triangles.npz}, SHA-256 \nolinkurl{8f7857cd95d4209e5e5037a2003301d41d9893e30c62d01497b498787f130966}) from the KITmetricslab hospitalization-nowcast-hub~\cite{wolffram2023collaborative} (RKI data CC-BY-4.0; KITmetricslab hub code MIT).
+  \item \textbf{Puerto Rico Dengue:} Weekly line-list triangle (\nolinkurl{data/pr_dengue_triangle.npz}, SHA-256 \nolinkurl{55c44430bb9da9b8f37e1bed491a17a97d23b7a5105b5cc916f5f35967cfdae6}) from CRAN \texttt{NobBS::denguedat}~\cite{mcgough2020dynamic} (GPL-3).
+\end{enumerate}
+The synthetic v2 dichotomy suite (\texttt{data/v2\_dichotomy\_suite.npz}, SHA-256 \nolinkurl{303ee084aa64822d09175cab57458de1e3b61abf834f91acfad6a3340084ca11}) is generated deterministically inside this repository by \texttt{src/v2\_simulator.py} (MIT licence). Predictions and full architecture metadata for the supplementary external neural check (\texttt{data/b5\_rki\_de\_predictions.npz}, SHA-256 \nolinkurl{5d633153522643742dc109da079392795f41694a76774238f8fc1f1806859d29}) are documented in \texttt{data/b5\_model\_config.json}.
 
-\subsection*{Competing Interests and Funding}
-The author(s) declare no competing financial or non-financial interests.
+\subsection*{Data Ethics, Competing Interests, and Funding}
+All surveillance datasets consist solely of publicly available, aggregated daily or weekly case and hospitalization counts containing zero personally identifiable information or individual clinical records. The authors declare no competing financial or non-financial interests.

@@ -1,0 +1,25 @@
+{
+  "model_name": "B5_Structured_Surveillance_NPE_Tri",
+  "role": "External frozen neural baseline (black-box posterior check)",
+  "architecture": {
+    "summary_network": "Multi-scale 1D-CNN + triangle summary encoder",
+    "summary_dim": 112,
+    "flow_type": "Coupling spline normalizing flow",
+    "flow_layers": 8,
+    "flow_hidden": 176,
+    "posterior_draws_per_window": 200,
+    "inference_seed": 20261202
+  },
+  "training_contract": {
+    "source": "Synthetic epidemic reporting simulator (zero RKI training samples)",
+    "window_length_days": 84,
+    "delay_horizon_days": 21,
+    "evaluation_windows": 1230,
+    "window_end_indices": [
+      83,
+      1312
+    ]
+  },
+  "staged_predictions_file": "data/b5_rki_de_predictions.npz",
+  "staged_predictions_sha256": "5d633153522643742dc109da079392795f41694a76774238f8fc1f1806859d29"
+}

@@ -1,18 +1,30 @@
 \begin{table}[!tbp]
 \centering\footnotesize
-\setlength{\tabcolsep}{3.5pt}
-\caption{Per-age-stratum German RKI continuous evaluation (\texttt{CL-7d}, worst-10\% waves) across all six age strata from \texttt{00-04} to \texttt{80+}.}
+\setlength{\tabcolsep}{2.8pt}
+\caption{Per-age-stratum German RKI continuous evaluation across all six age strata (\texttt{00-04} to \texttt{80+}) during winter/variant waves at fixed $\eta=0.10$ and \texttt{DtACI}, reporting median daily stratum counts, pooled aggregate, and unweighted 6-stratum mean.}
 \label{tab:s4_ages}
-\begin{tabular}{@{}lrrrrr@{}}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llrrrrrr@{}}
 \toprule
-Age group & Static & Delayed peak ($w_D$) & ET interp ($w_D$) & Beat width ($w_{\mathrm{ET}}/w_D$) & ET-DtACI cov ($w$) \\
+Model & Age group & Med.\ daily & Static cov & Del $\eta{=}0.10$ ($w$) & ET $\eta{=}0.10$ ($w$) & Del-DtACI (pb) & ET-DtACI (pb) \\
 \midrule
-\texttt{00-04} & 80.4\% & 93.8\% (1.113) & 89.3\% (-0.7\,pp) & -- & 77.7\% (0.155) \\
-\texttt{05-14} & 85.7\% & 90.2\% (1.621) & 92.0\% (+2.0\,pp) & 0.568 (0.35$\times$) & 85.7\% (0.221) \\
-\texttt{15-34} & 70.5\% & 97.3\% (1.951) & 97.3\% (+7.3\,pp) & 1.471 (0.75$\times$) & 83.9\% (0.300) \\
-\texttt{35-59} & 78.6\% & 93.8\% (1.428) & 98.2\% (+8.2\,pp) & 0.811 (0.57$\times$) & 86.6\% (0.298) \\
-\texttt{60-79} & 88.4\% & 94.6\% (1.142) & 94.3\% (+4.3\,pp) & 1.448 (1.27$\times$) & 85.7\% (0.149) \\
-\texttt{80+} & 90.2\% & 96.4\% (0.922) & 92.9\% (+2.9\,pp) & -- & 85.7\% (0.161) \\
+CL-7d & \texttt{00-04} & 12 & 95.8\% & 85.7\% (0.724) & 88.3\% (0.214) & 93.5\% (0.024) & 95.3\% (0.025) \\
+CL-7d & \texttt{05-14} & 4 & 98.2\% & 83.6\% (0.484) & 87.3\% (0.179) & 93.2\% (0.030) & 96.6\% (0.032) \\
+CL-7d & \texttt{15-34} & 26 & 95.3\% & 88.3\% (0.885) & 87.0\% (0.277) & 91.7\% (0.031) & 96.9\% (0.030) \\
+CL-7d & \texttt{35-59} & 61 & 96.6\% & 87.3\% (0.904) & 88.6\% (0.453) & 93.8\% (0.036) & 97.4\% (0.035) \\
+CL-7d & \texttt{60-79} & 124 & 98.7\% & 87.8\% (1.021) & 90.9\% (0.363) & 93.8\% (0.026) & 97.9\% (0.027) \\
+CL-7d & \texttt{80+} & 134 & 99.2\% & 87.8\% (0.892) & 92.2\% (0.471) & 92.7\% (0.024) & 97.9\% (0.026) \\
+CL-7d & \emph{Unwtd.\ mean} & -- & -- & 86.8\% (0.818) & 89.0\% (0.326) & -- & -- \\
+CL-7d & \emph{Pooled 6 strata} & -- & 97.6\% & 86.3\% (0.806) & 89.4\% (0.318) & 93.6\% (0.028) & 96.8\% (0.029) \\
+\midrule
+$B_1$ & \texttt{00-04} & 12 & 96.9\% & 88.1\% (0.515) & 88.6\% (0.236) & 95.3\% (0.023) & 95.6\% (0.027) \\
+$B_1$ & \texttt{05-14} & 4 & 93.5\% & 83.9\% (0.733) & 88.8\% (0.175) & 91.9\% (0.030) & 95.3\% (0.029) \\
+$B_1$ & \texttt{15-34} & 26 & 91.9\% & 85.2\% (0.632) & 90.1\% (0.285) & 93.0\% (0.027) & 95.1\% (0.027) \\
+$B_1$ & \texttt{35-59} & 61 & 96.1\% & 84.9\% (0.682) & 89.6\% (0.297) & 93.0\% (0.027) & 96.1\% (0.028) \\
+$B_1$ & \texttt{60-79} & 124 & 97.7\% & 83.4\% (0.941) & 89.4\% (0.247) & 92.5\% (0.024) & 96.6\% (0.026) \\
+$B_1$ & \texttt{80+} & 134 & 96.9\% & 89.4\% (0.672) & 87.8\% (0.326) & 92.5\% (0.024) & 96.4\% (0.026) \\
+$B_1$ & \emph{Unwtd.\ mean} & -- & -- & 85.8\% (0.696) & 89.0\% (0.261) & -- & -- \\
+$B_1$ & \emph{Pooled 6 strata} & -- & 95.8\% & 84.2\% (0.623) & 88.7\% (0.295) & 92.7\% (0.026) & 95.8\% (0.027) \\
 \bottomrule
-\end{tabular}
+\end{tabular}}
 \end{table}
