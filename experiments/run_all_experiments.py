@@ -1006,9 +1006,10 @@ def make_all_figures(s1: dict, s2: dict, s3: dict, s4: dict) -> None:
     axes[0].axhline(0.0, color="black", lw=0.8)
     axes[0].set_xticks(x)
     axes[0].set_xticklabels([lbl for _, lbl in keys_d], fontsize=8.0)
+    axes[0].set_ylim(-1.45, 2.55)
     axes[0].set_ylabel(r"Ratio to $\mathrm{Var}(e_{\Lambda})$")
     axes[0].set_title(r"A. Normalized Identity: $\mathrm{Sum} - 2\mathrm{Cov} = 1$", fontweight="bold")
-    axes[0].legend(fontsize=7.3, loc="lower left")
+    axes[0].legend(fontsize=7.0, loc="upper right", ncol=2, framealpha=0.92)
     axes[0].grid(axis="y", alpha=0.25)
 
     p90_num = [ld[k]["p90_num_log"] for k, _ in keys_d]
@@ -1156,7 +1157,7 @@ def make_all_tables(s1: dict, s2: dict, s3: dict, s4: dict) -> None:
         r"\caption{Shift versus withholding dichotomy (14-day post-shock window $[t^*, t^*{+}13]$) at stable $\eta=0.05$ and parameter-free \texttt{DtACI}. Isolated RKI ($N=160$) and Continuous RKI (live for 60\,d pre-shock from non-overlapping calibration $[40, 111)$ with rolling \texttt{CL-7d}, updating strictly on lag-21 observed counts) include 10-date calendar-clustered 95\% CIs ($\Delta\mathrm{pb} = \mathrm{ET} - \mathrm{Del}$ at $\eta=0.05$).}",
         r"\label{tab:dichotomy}",
         r"\resizebox{\textwidth}{!}{%",
-        r"\begin{tabular}{@{}llrrrrrr@{}}",
+        r"\begin{tabular}{@{}llrrrrr@{}}",
         r"\toprule",
         r"Protocol & Regime (Type) & Static / ET cov & $\tau_{\mathrm{med}}^U$ ($s_{\mathrm{med}}$) & $\eta{=}0.05$ Del/ET (red.) & 10-date CI ($\Delta\mathrm{pb}$) & DtACI Del/ET (red.) \\",
         r"\midrule",
@@ -1408,7 +1409,7 @@ def make_all_tables(s1: dict, s2: dict, s3: dict, s4: dict) -> None:
         r"\caption{External frozen neural posterior check (\texttt{B5-NPE}, \texttt{data/b5\_model\_config.json}, including raw uncalibrated flow $q_{90}$ quantiles) and retrospective descriptive stress-block diagnostic (ex-post top-10\% Static error blocks) at stable $\eta=0.05$ and \texttt{DtACI}.}",
         r"\label{tab:s5_retro}",
         r"\resizebox{\textwidth}{!}{%",
-        r"\begin{tabular}{@{}llrrrrrr@{}}",
+        r"\begin{tabular}{@{}llrrrrr@{}}",
         r"\toprule",
         r"Analysis / Panel & Window & Static / Raw (pb) & Del $\eta{=}0.05$ ($w$) & ET $\eta{=}0.05$ ($w$) & Del-DtACI (pb) & ET-DtACI (pb) \\",
         r"\midrule",

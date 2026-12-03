@@ -16,10 +16,10 @@ preserving $s_{c,0} \le \dots \le s_{c,D} = S_c^{(D)}$. When un-preprocessed rep
 
 \subsection{Base Point Nowcasters, Baselines, and Evaluation Metrics}\label{sec:meth-base}
 
-At each calendar step $c$, a strictly causal point nowcaster outputs $\hat{S}_c \ge s_{c,0}$ (or $\hat{N}_c$ for weekly Dengue) trained solely on horizon-matured totals $y_{t,D}$ with $t \le c - D - 1$:
+At each calendar step $c$, a strictly causal point nowcaster outputs $\hat{S}_c \ge s_{c,0}$ (or $\hat{N}_c$ for weekly Dengue) trained strictly on past observations available on or before day $c$:
 \begin{enumerate}[leftmargin=1.4em]
   \item \textbf{Weekday-stratified empirical chain-ladder (\texttt{CL-7d}):} For weekday $m \in \{0,\dots,6\}$ and lag $u \in \{0,\dots,D\}$, causal completeness $\hat{F}_{u,m}$ is computed from trailing $90$ mature days $[c-90-D, c-D-1]$ matching weekday $m$ with Laplace smoothing $(+0.5 / +1.0)$, projecting $\hat{S}_c = \sum_{u=0}^{6} \max((y_{c-u,u}+0.5)/\hat{F}_{u,\mathrm{dow}(c-u)}-0.5,\, y_{c-u,u})$.
-  \item \textbf{Exponentially weighted chain-ladder ($B_1$-\texttt{CL-7d}):} Following Mack~\cite{mack1993distribution} and \texttt{baselinenowcast}~\cite{johnson2025baseline}, trailing 35-day lag-to-lag factors $\hat{f}_d$ use exponential weighting ($\tau = 14$\,d, prior $c_{\mathrm{prior}}=2.0$) combined with a 90-day weekday multiplier profile.
+  \item \textbf{Exponentially weighted chain-ladder ($B_1$-\texttt{CL-7d}):} Following Mack~\cite{mack1993distribution} and \texttt{baselinenowcast}~\cite{johnson2025baseline}, trailing 35-day lag-to-lag factors $\hat{f}_d$ use exponential weighting ($\tau = 14$\,d, prior $c_{\mathrm{prior}}=2.0$) over causal partial-triangle cells satisfying $t + (d + 1) \le c$, combined with a 90-day mature weekday multiplier profile ($t \le c - D - 1$).
   \item \textbf{Empirical-Bayes lag-1-anchored weekly chain-ladder (\texttt{EB-CL-weekly}):} For Puerto Rico Dengue ($D=8$ weeks, where lag-0 completeness averages only $4.1\%$ and $42.8\%$ of weeks have $y_{c,0}=0$), pure lag-0 projection is severely noisy. Using trailing 52 mature weeks $[c-60, c-8)$ on lag-8w counts $y_{t,8}$, we compute causal completeness $(\hat{F}_0, \hat{F}_1, \hat{F}_2)$, form a recent-trajectory prior mean $\mu_c = \max(0.7\hat{N}_{c-1\mid c} + 0.3\hat{N}_{c-2\mid c}, 1)$ from already $50\%$--$84\%$ observed weeks $c-1$ and $c-2$, and issue the Poisson--Gamma Empirical-Bayes nowcast $\hat{N}_c = \max((y_{c,0} + 1.5)/(\hat{F}_0 + 1.5/\mu_c), y_{c,0})$.
   \item \textbf{External neural posterior ($B_5$-NPE, Supplementary check):} Frozen conditional normalizing flow trained outside RKI (metadata in \texttt{data/b5\_model\_config.json}) evaluated across $1{,}230$ sliding 84-day National DE triangles.
 \end{enumerate}
@@ -55,7 +55,7 @@ where $\Delta_c^{\mathrm{rec}}$ is zero under monotone data and implements \text
   \tilde{p}_{c+1,k} \propto p_{c,k} \exp\!\big(-\lambda_w \,\mathrm{clip}(\ell_{t_m, k}, 0, 2)\big), \qquad p_{c+1,k} = (1 - \sigma_{\mathrm{mix}})\,\tilde{p}_{c+1,k} + \frac{\sigma_{\mathrm{mix}}}{K},
   \label{eq:dtaci-weights}
 \end{equation}
-with $\lambda_w = 2.0$, $\sigma_{\mathrm{mix}} = 0.02$. Likewise, \texttt{Nested-CV} selects online on day $c$ the step size in $\{0.01, 0.02, 0.05, 0.10, 0.15, 0.25\}$ minimizing cumulative past matured Pinball loss over $[t_{\mathrm{run}}, c - D]$.
+with $\lambda_w = 2.0$, $\sigma_{\mathrm{mix}} = 0.02$. Likewise, \texttt{Nested-CV} selects online on day $c$ the step size in $\{0.01, 0.02, 0.05, 0.10, 0.15, 0.25\}$ minimizing cumulative past matured Pinball loss over $[t_{\mathrm{run}}, c - D - 1]$ (defaulting to $\eta = 0.05$ during warm-up while $c - D < t_{\mathrm{run}} + 7$).
 
 \subsection{Renewal-Ratio \texorpdfstring{$\Lambda_t$}{Lambda t} Propagation and Cross-Lag Backfill Detector}\label{sec:meth-lambda}
 

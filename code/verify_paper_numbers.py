@@ -46,15 +46,16 @@ def main() -> None:
     for dkey in ("rki", "rki_raw", "pr_dengue", "v2", "b5_rki_de"):
         sha = man["datasets"][dkey]["sha256"]
         chk(f"SHA-256 {dkey} in declarations", sha in secs["declarations"], sha[:12])
-    chk("1,334 days in abstract/experiments", "1,334" in secs["abstract"] and "1,334" in secs["experiments"])
+    chk("14 unit tests & 1,334 days", "$14$ unit tests" in secs["declarations"] and "1,334" in secs["abstract"] and "1,334" in secs["experiments"])
 
-    # 2. Suite 1: 16 States CL-7d at stable eta=0.05
+    # 2. Suite 1: 16 States CL-7d & Age Strata at stable eta=0.05
     r16 = s1["runs"]["All_16_States__CL-7d"]
     chk("16 States overall Static 89.6%", f"{100*r16['S_overall']['static']['cov']:.1f}%" in secs["abstract"] and f"{100*r16['S_overall']['static']['cov']:.1f}%" in secs["experiments"])
     ov05 = r16["S_overall"]["fixed"]["eta_0.05"]
     chk("16 States overall eta=0.05 width 0.187 vs 0.284", f"{ov05['width_et']:.3f}" in secs["experiments"] and f"{ov05['width_delayed']:.3f}" in secs["experiments"])
     w05 = r16["S_winter"]["fixed"]["eta_0.05"]
-    chk("16 States winter eta=0.05 width 0.226 vs 0.343", f"{w05['width_et']:.3f}" in secs["abstract"] and f"{w05['width_delayed']:.3f}" in secs["abstract"])
+    chk("16 States winter eta=0.05 width 0.226 vs 0.343 & 18%-44%", f"{w05['width_et']:.3f}" in secs["abstract"] and f"{w05['width_delayed']:.3f}" in secs["abstract"] and "$18%$--$44%$" in secs["abstract"])
+    chk("DE 6 Age CL-7d unweighted mean 91.1% (0.200) vs 88.0% (0.317)", "91.1%" in secs["experiments"] and "0.200" in secs["experiments"] and "88.0%" in secs["experiments"] and "0.317" in secs["experiments"])
     bbw = w05["bb"]["width_diff"]
     bbp = w05["bb"]["pinball_diff"]
     chk("16 States winter eta=0.05 block width CI", f"{bbw[1]:+.3f}" in secs["abstract"] and f"{bbw[2]:+.3f}" in secs["abstract"])
@@ -65,7 +66,8 @@ def main() -> None:
     chk("PR Dengue overall Static 83.6% -> ET-DtACI 89.8%", f"{100*den['overall']['static']['cov']:.1f}%" in secs["experiments"] and f"{100*den['overall']['dtaci']['cov_et']:.1f}%" in secs["abstract"])
     chk("PR Dengue high-season Static 78.9% -> ET-DtACI 86.8%", f"{100*den['high_season']['static']['cov']:.1f}%" in secs["abstract"] and f"{100*den['high_season']['dtaci']['cov_et']:.1f}%" in secs["abstract"])
     raw05 = s2["raw_rki"]["fixed"]["eta_0.05"]
-    chk("Raw RKI FTR 0.49% & cov 89.9%", f"{100*raw05['diag']['false_trigger_rate']:.2f}%" in secs["experiments"] and f"{100*raw05['overall_et_rec']['cov_mean']:.1f}%" in secs["abstract"])
+    raw10 = s2["raw_rki"]["fixed"]["eta_0.10"]
+    chk("Raw RKI FTR 0.49% & 12/1,814 (0.66%) & cov 89.9%", f"{100*raw05['diag']['false_trigger_rate']:.2f}%" in secs["experiments"] and f"{raw10['diag']['n_false_early_triggers']}/1,814" in secs["experiments"] and f"{100*raw10['diag']['false_trigger_rate']:.2f}%" in secs["experiments"] and f"{100*raw05['overall_et_rec']['cov_mean']:.1f}%" in secs["abstract"])
     hp = s2["raw_rki"]["heavy_purge_stress"]["eta_0.05"]
     chk("Heavy stress FTR 28.4% -> 90.5% rec vs 92.3% unrec", f"{100*hp['false_trig_rate']:.1f}%" in secs["abstract"] and f"{100*hp['cov_rec']:.1f}%" in secs["abstract"] and f"{100*hp['cov_unrec']:.1f}%" in secs["experiments"])
     d40 = s2["d40_and_80plus"]
@@ -73,7 +75,7 @@ def main() -> None:
 
     # 4. Suite 3: Dichotomy at eta=0.05 + Backfill detector
     chk("Dichotomy RKI Iso +3d step eta=0.05 +16.8%", f"{100*s3['rki_isolated']['step3']['eta05_red']:.1f}%" in secs["experiments"])
-    chk("Dichotomy RKI Cont +3d step eta=0.05 +16.5%", f"{100*s3['rki_continuous_nonfrozen']['step3']['eta05_red']:.1f}%" in secs["experiments"])
+    chk("Dichotomy RKI Cont +3d step eta=0.05 +16.5% & None Del 82.0%", f"{100*s3['rki_continuous_nonfrozen']['step3']['eta05_red']:.1f}%" in secs["experiments"] and f"{100*s3['rki_continuous_nonfrozen']['none']['eta05_del']['cov_mean']:.1f}%" in secs["experiments"])
     chk("Dichotomy RKI Iso freeze5 DtACI -15.9%", "15.9%" in secs["experiments"])
     bf = s3["backfill_detector"]
     chk("Backfill detector 72.5% freeze vs 15.6%-16.9% shift/null", f"{100*bf['freeze5']['days_1_4']:.1f}%" in secs["experiments"] and f"{100*bf['step3']['days_1_4']:.1f}%" in secs["experiments"] and f"{100*bf['none']['days_1_4']:.1f}%" in secs["experiments"])

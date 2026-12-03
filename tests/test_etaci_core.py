@@ -267,10 +267,12 @@ def test_rki_nowcaster_and_nestedcv_causality() -> None:
         for d in range(H + 1):
             if t + d > c0:
                 Y2[:, t, d] += 200.0
+    for mtype in ("CL-7d", "B1-CL-7d"):
+        b1 = build_7d_nowcasts(Y, y_ov, dow, mtype, min_c=40, delay_max=H)
+        b2 = build_7d_nowcasts(Y2, y_ov, dow, mtype, min_c=40, delay_max=H)
+        assert np.allclose(b1["S_hat"][:, : c0 + 1], b2["S_hat"][:, : c0 + 1], atol=1e-12)
+        assert np.allclose(b1["Omega_hat"][:, 40 : c0 + 1], b2["Omega_hat"][:, 40 : c0 + 1], atol=1e-12)
     b1 = build_7d_nowcasts(Y, y_ov, dow, "CL-7d", min_c=40, delay_max=H)
-    b2 = build_7d_nowcasts(Y2, y_ov, dow, "CL-7d", min_c=40, delay_max=H)
-    assert np.allclose(b1["S_hat"][:, : c0 + 1], b2["S_hat"][:, : c0 + 1], atol=1e-12)
-    assert np.allclose(b1["Omega_hat"][:, 40 : c0 + 1], b2["Omega_hat"][:, 40 : c0 + 1], atol=1e-12)
     nc1 = run_nested_cv_conformal(b1["partial_cum"], b1["S_obs_H"], b1["S_hat"], H=H, cal_start=40, cal_end=70, eval_start=95, eval_end=T - H)
     assert np.isfinite(nc1["ET-NestedCV"]["overall"]["cov_mean"])
     print("[PASS] test_rki_nowcaster_and_nestedcv_causality")
